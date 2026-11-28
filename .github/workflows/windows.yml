@@ -4,6 +4,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish the successfully installed Windows build
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -52,3 +57,95 @@ jobs:
           name: ClasspageStudio-Windows-x64
           path: ${{ runner.temp }}/StudioBuild/ClasspageStudio-Setup-x64.exe
           if-no-files-found: error
+
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release && github.ref == 'refs/heads/main'
+    needs: build-and-install
+    runs-on: windows-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ClasspageStudio-Windows-x64
+          path: build/release
+      - name: Publish the tested installer and verify anonymous downloads
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = Get-Content desktop/setup/studio.iss -Raw -Encoding UTF8
+          $match = [regex]::Match($source,'(?m)^AppVersion=(\d+\.\d+\.\d+)\s*$')
+          if (!$match.Success) { throw 'Invalid setup version' }
+          $version = $match.Groups[1].Value
+          $tag = "v$version"
+          if ((gh api "repos/$env:GH_REPO/git/ref/heads/main" --jq '.object.sha') -ne $env:GITHUB_SHA) { throw 'Release SHA is no longer main' }
+          $existing = gh api "repos/$env:GH_REPO/git/matching-refs/tags/$tag" --jq 'length'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($existing -eq '0') {
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' tag -a $tag $env:GITHUB_SHA -m "Classpage Studio $version"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            git push origin "refs/tags/$tag"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $tagObject = gh api "repos/$env:GH_REPO/git/ref/tags/$tag" --jq '.object'
+          $tagObject = $tagObject | ConvertFrom-Json
+          if ($tagObject.type -ne 'tag') { throw 'Expected an annotated release tag' }
+          $tagCommit = gh api "repos/$env:GH_REPO/git/tags/$($tagObject.sha)" --jq '.object.sha'
+          if ($tagCommit -ne $env:GITHUB_SHA) { throw 'Release tag SHA differs from tested SHA' }
+          $file = 'ClasspageStudio-Setup-x64.exe'
+          $release = Resolve-Path build/release
+          $asset = Join-Path $release $file
+          $checksum = Join-Path $release 'SHA256SUMS.txt'
+          $digest = (Get-FileHash -LiteralPath $asset).Hash.ToLowerInvariant()
+          "$digest  $file" | Set-Content -LiteralPath $checksum -Encoding ascii
+          $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+          @(
+            '课页 Studio 独立开源版，项目自有代码采用 AGPL-3.0-only。'
+            ''
+            '包含 Windows x64 操作台、离线 HTML 课件播放器和 14 项独立 MCP 工具。'
+            'Windows 安装包通过自动安装验收，含项目及第三方许可。PPT/PPTX 导入需本机 WPS 演示。'
+            '使用 SHA256SUMS.txt 核对安装包。'
+          ) | Set-Content -LiteralPath $notes -Encoding utf8
+          $releases = gh api "repos/$env:GH_REPO/releases?per_page=100" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $current = $releases | Where-Object {$_.tag_name -eq $tag}
+          if (!$current) {
+            gh release create $tag --verify-tag --draft --title "课页 Studio $version" --notes-file $notes $asset $checksum
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $current = gh api "repos/$env:GH_REPO/releases?per_page=100" | ConvertFrom-Json | Where-Object {$_.tag_name -eq $tag}
+          }
+          if ($current.draft) {
+            foreach ($path in $asset,$checksum) {
+              $name = Split-Path $path -Leaf
+              $uploaded = $current.assets | Where-Object {$_.name -eq $name}
+              if (!$uploaded) {
+                gh release upload $tag $path
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              } elseif ($uploaded.digest -ne ('sha256:' + (Get-FileHash -LiteralPath $path).Hash.ToLowerInvariant())) {
+                throw "Previously uploaded asset does not match: $name"
+              }
+            }
+            gh release edit $tag --draft=false --latest
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $info = gh api "repos/$env:GH_REPO/releases/tags/$tag" | ConvertFrom-Json
+          if ($info.draft -or $info.assets.Count -ne 2) { throw 'Invalid public release' }
+          foreach ($path in $asset,$checksum) {
+            $name = Split-Path $path -Leaf
+            $entry = $info.assets | Where-Object {$_.name -eq $name}
+            $expected = (Get-FileHash -LiteralPath $path).Hash.ToLowerInvariant()
+            $download = Join-Path $env:RUNNER_TEMP "public-$name"
+            curl.exe -fsSL --retry 3 -o $download $entry.browser_download_url
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if ($entry.digest -ne "sha256:$expected" -or (Get-FileHash -LiteralPath $download).Hash.ToLowerInvariant() -ne $expected) {
+              throw "Anonymous release asset differs: $name"
+            }
+          }
+          "Anonymous downloads verified: $($info.html_url)" | Write-Output
+
