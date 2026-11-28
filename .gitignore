@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+*.sqlite*
+session.json
+node_modules/
+
+build/
+dist/
+*.exe
+*.dll
+*.nupkg
+*.log

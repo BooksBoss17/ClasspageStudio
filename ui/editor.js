@@ -1,0 +1,2580 @@
+"use strict";
+const $ = (id) => document.getElementById(id),
+  nodes = (tag, txt, cls = "") =>
+    Object.assign(document.createElement(tag), {
+      textContent: txt || "",
+      className: cls,
+    });
+const uuid = () => crypto.randomUUID().replaceAll("-", "");
+let docId = "",
+  S,
+  pageId,
+  selected = [],
+  region = null,
+  step = 0,
+  inspector = "design",
+  dockView = "chat",
+  dockOpen = true,
+  tool = "select",
+  reference = false;
+const messageDraft = new Map();
+const attachingFiles = new Set();
+function restoreDraft(key) {
+  if (messageDraft.has(key)) return messageDraft.get(key);
+  try { return sessionStorage.getItem("classpage-draft/" + key); } catch { return ""; }
+}
+addEventListener("pagehide", () => {
+  try {
+    for (const [key,text] of messageDraft) {
+      if (text) sessionStorage.setItem("classpage-draft/" + key,text);
+      else sessionStorage.removeItem("classpage-draft/" + key);
+    }
+  } catch { /* In-memory drafts remain available if the browser declines storage. */ }
+});
+let workerModel = "",
+  workerDeck = "";
+let scale = 1,
+  drag = null,
+  stopPlay = null,
+  sending = false,
+  refreshTicket = 0,
+  noticeTimer;
+const actor = (() => {
+  let k = sessionStorage.studioActor;
+  if (!k) {
+    k = "老师-" + uuid().slice(0, 5);
+    sessionStorage.studioActor = k;
+  }
+  return k;
+})();
+const slide = () => S.deck.slides[pageId],
+  obj = (id) => slide().elements[id],
+  source = (id) => "/asset/" + id;
+const names = {
+  text: "文本框",
+  rect: "矩形",
+  ellipse: "椭圆",
+  arrow: "箭头",
+  line: "线条",
+  image: "图片",
+  formula: "公式",
+  table: "表格",
+  chart: "图表",
+  audio: "音频",
+  video: "视频",
+  component: "互动演示",
+};
+const effects = {
+  appear: "出现",
+  fade: "淡入",
+  rise: "浮入",
+  zoom: "缩放进入",
+  pulse: "强调",
+  exit: "淡出",
+  flyout: "移出",
+  ...Object.fromEntries(
+    Object.entries(StudioCatalog.effects).map(([id, e]) => [id, e.label]),
+  ),
+  "custom-path": "自定义路径",
+  component: "执行组件动作",
+};
+const triggers = { click: "点击时", with: "与上一项同时", after: "上一项之后" };
+const transitions = {
+  none: "无",
+  fade: "淡入淡出",
+  push: "推进",
+  zoom: "缩放",
+  ...Object.fromEntries(
+    Object.entries(StudioCatalog.transitions).map(([id, e]) => [id, e.label]),
+  ),
+};
+function toast(msg) {
+  $("toast").textContent = msg;
+  $("toast").hidden = false;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => ($("toast").hidden = true), 4200);
+}
+function button(text, fn, cls = "") {
+  const b = nodes("button", text, cls);
+  b.onclick = () =>
+    Promise.resolve()
+      .then(fn)
+      .catch((e) => toast(e.message));
+  return b;
+}
+function section(root, title) {
+  const s = nodes("div", "", "section");
+  s.append(nodes("h3", title));
+  root.append(s);
+  return s;
+}
+function field(root, title, val, change, type = "text", choices = null) {
+  const label = nodes("label", title),
+    input = nodes(
+      choices ? "select" : type === "textarea" ? "textarea" : "input",
+    );
+  if (choices) {
+    for (const [k, v] of Object.entries(choices))
+      input.append(new Option(v, k));
+  } else if (type !== "textarea") input.type = type;
+  input.value = val ?? "";
+  input.setAttribute("aria-label", title);
+  if (type === "number") input.step = "any";
+  const base = S.revision;
+  input.onchange = () =>
+    Promise.resolve(
+      change(type === "number" ? Number(input.value) : input.value, base),
+    ).catch((e) => toast(e.message));
+  label.append(input);
+  root.append(label);
+  return input;
+}
+function openDialog(title) {
+  stopInlinePreview?.();
+  stopInlinePreview = null;
+  $("dtitle").textContent = title;
+  $("dialogbody").replaceChildren();
+  if (!$("dialog").open) $("dialog").showModal();
+  return $("dialogbody");
+}
+$("dismiss").onclick = () => $("dialog").close();
+const set = (path, value) => ({ path, value }),
+  del = (path) => ({ path, remove: true });
+const pp = (...path) => ["slides", pageId, ...path],
+  ep = (id, ...path) => pp("elements", id, ...path);
+async function refresh(force = false, opening = false) {
+  const key = docId,
+    ticket = ++refreshTicket,
+    cur = opening ? await api("/api/open/" + key, {}) : await api("/api/state/" + key);
+  if (key !== docId || ticket !== refreshTicket) return;
+  if (!force && S && cur.revision <= S.revision) return;
+  const previous = S;
+  S = cur;
+  if (!S.deck.slides[pageId]) pageId = S.deck.order[0];
+  selected = selected.filter((id) => obj(id));
+  render(!force);
+  if (!force && previous?.deck.slides[pageId]) {
+    const before = previous.deck.slides[pageId],
+      after = slide();
+    const ids = new Set(
+      after.order.filter(
+        (id) =>
+          JSON.stringify(before.elements[id]) !==
+          JSON.stringify(after.elements[id]),
+      ),
+    );
+    if (JSON.stringify(before.steps) !== JSON.stringify(after.steps))
+      after.steps.forEach((s) => ids.add(s.target));
+    for (const id of ids)
+      $("canvas")
+        .querySelector('[data-object="' + id + '"]')
+        ?.classList.add("remote-change");
+  }
+}
+let writes = Promise.resolve();
+const failedWrites = new Set();
+function command(op, opts = {}, base = S.revision) {
+  const key = docId;
+  const result = writes.then(() => commandNow(key, op, opts, base));
+  writes = result.catch(() => false);
+  return result;
+}
+async function commandNow(key, op, opts, base) {
+  sending = true;
+  $("saved").textContent = "保存中…";
+  try {
+    await api("/api/edit/" + key, {
+      op,
+      request: uuid(),
+      actor,
+      base,
+      ...opts,
+    });
+    failedWrites.delete(key);
+    if (docId === key) await refresh(true);
+    return true;
+  } catch (e) {
+    failedWrites.add(key);
+    if (docId === key) {
+      $("saved").textContent = "修改未保存";
+      await refresh(true).catch(() => {});
+    }
+    if (e.status === 409 && docId === key && op === "edit") {
+      const body = openDialog("编辑冲突");
+      body.append(nodes("p", e.message));
+      const retry = opts.edits.every(
+        (v) =>
+          !v.remove && ["string", "number", "boolean"].includes(typeof v.value),
+      );
+      if (retry) {
+        for (const v of opts.edits) {
+          const current = v.path.reduce((a, k) => a?.[k], S.deck);
+          body.append(
+            nodes("p", "当前：" + String(current).slice(0, 150)),
+            nodes("p", "你的修改：" + String(v.value).slice(0, 150)),
+          );
+        }
+        const ver = S.revision;
+        body.append(
+          button(
+            "使用我的修改",
+            async () => {
+              $("dialog").close();
+              await command(op, opts, ver);
+            },
+            "outline",
+          ),
+        );
+      }
+      body.append(button("保留当前内容", () => {
+        failedWrites.delete(key);
+        $("saved").textContent = "● 已同步";
+        $("dialog").close();
+      }, "primary"));
+    } else toast(e.message);
+    return false;
+  } finally {
+    sending = false;
+  }
+}
+async function edit(edits, base) {
+  return command("edit", { edits }, base);
+}
+let openingTicket = 0;
+async function openDeck(id) {
+  const ticket = ++openingTicket;
+  const state = await api("/api/open/" + id, {});
+  if (ticket !== openingTicket) return;
+  ++refreshTicket;
+  docId = id;
+  S = state;
+  pageId = S.deck.order[0];
+  selected = [];
+  region = null;
+  step = 0;
+  reference = false;
+  const joining = SessionDock.enter(id);
+  render();
+  await joining;
+  if (ticket !== openingTicket) return;
+  history.replaceState(null, "", workspaceURL(id));
+  if ($("dialog").open) $("dialog").close();
+}
+async function library() {
+  const body = openDialog("课件库"),
+    actions = nodes("div", "", "buttonline");
+  actions.append(
+    button("＋ 新建", () => {
+      const root = openDialog("新建课件"),
+        input = nodes("input");
+      input.placeholder = "课件名称";
+      root.append(
+        input,
+        button(
+          "创建",
+          async () => {
+            if (input.value.trim())
+              await openDeck(
+                (await api("/api/create", { title: input.value.trim() })).id,
+              );
+          },
+          "primary",
+        ),
+      );
+      input.focus();
+    }),
+    button("导入 PPT / HTML", () => $("file").click()),
+    button("打开旧课件目录", () => $("oldfolder").click()),
+  );
+  body.append(actions);
+  const list = nodes("div", "", "importlist");
+  body.append(list);
+  for (const d of await api("/api/library")) {
+    const b = button(d.title, () => openDeck(d.id), "deck-row");
+    b.append(nodes("small", d.pages + " 页"));
+    list.append(b);
+  }
+}
+$("library").onclick = (e) => {
+  e.preventDefault();
+  finishEdits().then(saved => {
+    if (saved) location.assign(workspaceURL());
+    else toast("请先处理未保存的修改");
+  }).catch(e => toast(e.message));
+};
+$("docname").onclick = () => library().catch((e) => toast(e.message));
+$("file").onchange = async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    $("saved").textContent = "正在导入…";
+    const res = await openWorkspaceFile(file);
+    await openDeck(res.id);
+    toast("课件已导入");
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    e.target.value = "";
+    $("saved").textContent = "已保存";
+  }
+};
+const b64 = (file) =>
+  new Promise((ok, bad) => {
+    const r = new FileReader();
+    r.onload = () => ok(r.result.split(",")[1]);
+    r.onerror = bad;
+    r.readAsDataURL(file);
+  });
+$("oldfolder").onchange = async (e) => {
+  try {
+    const files = Array.from(e.target.files),
+      html = files.filter((f) =>
+        /^[^/]+\/[^/]+\.html$/i.test(f.webkitRelativePath),
+      );
+    if (html.length !== 1)
+      throw Error("请选择包含一份 HTML 与 images 的课件目录");
+    const images = {};
+    for (const f of files.filter((f) =>
+      /\/images\/\d+\.png$/i.test(f.webkitRelativePath),
+    ))
+      images[f.name] = await b64(f);
+    await openDeck(
+      (
+        await api("/api/import-html", {
+          name: html[0].name,
+          html: await html[0].text(),
+          images,
+        }, {headers: {"X-Studio-Open": "1"}})
+      ).id,
+    );
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    e.target.value = "";
+  }
+};
+function focusCanvas(on) {
+  if (on) showInspector(false);
+  $("workspace").classList.toggle("focus-canvas", on);
+  const ctl = $("focusCanvas");
+  ctl.setAttribute("aria-pressed", String(on));
+  ctl.title = on ? "退出专注视图（Esc）" : "专注画布";
+  ctl.setAttribute("aria-label", ctl.title);
+}
+$("focusCanvas").onclick = () =>
+  focusCanvas(!$("workspace").classList.contains("focus-canvas"));
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !stopPlay && !document.querySelector("dialog[open]")) {
+    if (drag) {
+      stopPointer();
+      region = null;
+      paint();
+    } else if ($("workspace").classList.contains("inspector-open")) {
+      $("inspectorClose").click();
+    } else focusCanvas(false);
+  }
+});
+function pickPage(id) {
+  pageId = id;
+  selected = [];
+  region = null;
+  reference = false;
+  step = 0;
+  render();
+}
+const visualKeys = new WeakMap();
+function visualKey(page) {
+  let key = visualKeys.get(page);
+  if (key === undefined) {
+    key = JSON.stringify([
+      page.order,
+      page.elements,
+      page.background,
+      page.backdrop,
+    ]);
+    visualKeys.set(page, key);
+  }
+  return key;
+}
+let mountedPage = null,
+  mountedReference = false,
+  canvasSize = "";
+let canvasStamp = null;
+function render(preserveFocus = false) {
+  $("docname").textContent = S.deck.title;
+  $("docname").title = S.deck.title + " · 课件库";
+  document.title = S.deck.title + " · 课页 Studio";
+  $("saved").textContent = failedWrites.has(docId) ? "修改未保存" : "● 已保存";
+  $("undo").disabled = !S.canUndo;
+  $("redo").disabled = !S.canRedo;
+  $("compare").disabled = !slide().reference;
+  $("compare").classList.toggle("chosen", reference);
+  $("pagepos").textContent =
+    String(S.deck.order.indexOf(pageId) + 1).padStart(2, "0") +
+    " / " +
+    S.deck.order.length;
+  $("pagelabel").textContent = slide().title;
+  $("dimensions").textContent = S.deck.width + " × " + S.deck.height;
+  $("pending").textContent =
+    S.feedback.filter((f) => f.state === "pending").length || "";
+  const focused = document.activeElement;
+  drawThumbs();
+  const stamp = visualKey(slide());
+  if (
+    mountedDoc !== docId ||
+    canvasSize !== S.deck.width + "/" + S.deck.height ||
+    stamp !== canvasStamp ||
+    mountedPage !== pageId ||
+    mountedReference !== reference ||
+    region
+  ) {
+    paint();
+  } else selectionPaint();
+  if (!preserveFocus || !$("panelbody").contains(focused)) panel();
+  renderDock(preserveFocus && $("notesPane").contains(focused));
+}
+const thumbObserver = new IntersectionObserver(
+  (entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const pic = entry.target,
+        id = pic.dataset.slide;
+      if (!pic.isConnected || !S.deck.slides[id]) continue;
+      const canvas = nodes("div");
+      Classpage.mount(canvas, S.deck, S.deck.slides[id], source);
+      pic.replaceChildren(canvas);
+      Classpage.fit(canvas, pic, S.deck);
+      thumbObserver.unobserve(pic);
+    }
+  },
+  { root: $("thumbs"), rootMargin: "80px" },
+);
+const thumbEntries = new Map();
+let railDeck = null,
+  activeThumb = null;
+function markThumb(id, active) {
+  const entry = thumbEntries.get(id);
+  if (!entry) return;
+  entry.button.classList.toggle("on", active);
+  entry.button.tabIndex = active ? 0 : -1;
+  if (active) entry.button.setAttribute("aria-current", "page");
+  else entry.button.removeAttribute("aria-current");
+}
+function drawThumbs() {
+  const rail = $("thumbs"),
+    deck = S.deck;
+  if (railDeck !== deck) {
+    for (const [id, entry] of thumbEntries) {
+      if (!deck.slides[id]) {
+        thumbObserver.unobserve(entry.pic);
+        entry.button.remove();
+        thumbEntries.delete(id);
+      }
+    }
+    for (const [i, id] of deck.order.entries()) {
+      let entry = thumbEntries.get(id);
+      if (!entry) {
+        const b = button("", () => pickPage(id), "thumb"),
+          num = nodes("span", "", "num");
+        const wrap = nodes("span"),
+          pic = nodes("span", "", "pic"),
+          caption = nodes("span", "", "caption");
+        wrap.style.minWidth = 0;
+        pic.dataset.slide = id;
+        wrap.append(pic, caption);
+        b.append(num, wrap);
+        entry = { button: b, num, pic, caption };
+        thumbEntries.set(id, entry);
+      }
+      const slide = deck.slides[id];
+      const stamp = visualKey(slide);
+      if (entry.stamp !== stamp || entry.aspect !== deck.width / deck.height) {
+        entry.aspect = deck.width / deck.height;
+        entry.stamp = stamp;
+        entry.pic.style.aspectRatio = deck.width + "/" + deck.height;
+        thumbObserver.unobserve(entry.pic);
+        thumbObserver.observe(entry.pic);
+      }
+      entry.num.textContent = String(i + 1).padStart(2, "0");
+      entry.caption.textContent = slide.title;
+      entry.button.setAttribute(
+        "aria-label",
+        "第 " + (i + 1) + " 页 " + slide.title,
+      );
+      if (rail.children[i] !== entry.button)
+        rail.insertBefore(entry.button, rail.children[i] || null);
+      markThumb(id, id === pageId);
+    }
+    railDeck = deck;
+  }
+  if (activeThumb !== pageId) {
+    markThumb(activeThumb, false);
+    markThumb(pageId, true);
+    activeThumb = pageId;
+  }
+}
+$("thumbs").addEventListener("keydown", (e) => {
+  if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) return;
+  e.preventDefault();
+  const order = S.deck.order,
+    idx = order.indexOf(pageId);
+  const n =
+    e.key === "Home"
+      ? 0
+      : e.key === "End"
+        ? order.length - 1
+        : Math.max(
+            0,
+            Math.min(order.length - 1, idx + (e.key === "ArrowUp" ? -1 : 1)),
+          );
+  pickPage(order[n]);
+  thumbEntries.get(pageId).button.focus();
+});
+function resize() {
+  if (!S) return;
+  scale = Classpage.fit($("canvas"), $("holder"), S.deck);
+  $("zoom").textContent = Math.round(scale * 100) + "%";
+}
+function selectionPaint() {
+  for (const box of $("canvas").querySelectorAll("[data-object]"))
+    box.classList.toggle("selected", selected.includes(box.dataset.object));
+  $("selectionStatus").textContent = selected.length
+    ? "已选 " + selected.length + " 个对象"
+    : "";
+}
+// Keep a small set of detached, non-playing pages for repeated comparisons.
+const recentPages = new Map();
+let mountedDoc = null;
+function paint() {
+  const canvas = $("canvas"),
+    key = pageId,
+    stamp = visualKey(slide());
+  if (docId !== mountedDoc) {
+    recentPages.clear();
+  } else if (
+    mountedPage !== pageId &&
+    canvasStamp &&
+    canvas.childElementCount <= 250 &&
+    !canvas.querySelector("video,audio")
+  ) {
+    const fragment = document.createDocumentFragment();
+    for (const layer of Array.from(canvas.children)) {
+      if (layer.classList.contains("layer")) {
+        layer.classList.remove("remote-change", "selected");
+        fragment.append(layer);
+      }
+    }
+    recentPages.delete(mountedPage);
+    recentPages.set(mountedPage, { stamp: canvasStamp, fragment });
+    if (recentPages.size > 3)
+      recentPages.delete(recentPages.keys().next().value);
+  }
+  const cached = recentPages.get(key);
+  recentPages.delete(key);
+  if (cached && cached.stamp === stamp) {
+    Classpage.styleCanvas(canvas, S.deck, slide(), source);
+    canvas.replaceChildren(cached.fragment);
+  } else Classpage.mount(canvas, S.deck, slide(), source);
+  mountedDoc = docId;
+  canvasStamp = stamp;
+  mountedPage = pageId;
+  mountedReference = reference;
+  selectionPaint();
+  if (reference && slide().reference) {
+    const img = nodes("img", "", "reference");
+    img.src = source(slide().reference);
+    $("canvas").append(img);
+  }
+  if (region) marquee(region);
+  const size = S.deck.width + "/" + S.deck.height;
+  if (canvasSize !== size) {
+    canvasSize = size;
+    resize();
+  }
+}
+function marquee(r) {
+  const m = nodes("div", "", "marquee");
+  Object.assign(m.style, {
+    left: r[0] + "px",
+    top: r[1] + "px",
+    width: r[2] + "px",
+    height: r[3] + "px",
+  });
+  $("canvas").append(m);
+  return m;
+}
+new ResizeObserver(resize).observe($("holder"));
+let thumbnailWidth = 0;
+new ResizeObserver(([entry]) => {
+  if (!S || entry.contentRect.width === thumbnailWidth) return;
+  thumbnailWidth = entry.contentRect.width;
+  for (const c of $("thumbs").querySelectorAll(".pic .slide-canvas"))
+    Classpage.fit(c, c.parentElement, S.deck);
+}).observe($("thumbs"));
+function choose(ids) {
+  selected = ids;
+  region = null;
+  $("canvas").querySelector(".marquee")?.remove();
+  selectionPaint();
+  if (inspector === "layers") {
+    for (const chip of $("panelbody").querySelectorAll("[data-object-id]")) {
+      const on = selected.includes(chip.dataset.objectId);
+      chip.classList.toggle("on", on);
+      chip.setAttribute("aria-pressed", String(on));
+    }
+  } else panel();
+  renderDock(true);
+}
+function setTool(t) {
+  tool = t;
+  $("selectTool").setAttribute("aria-pressed", String(t === "select"));
+  $("regionTool").setAttribute("aria-pressed", String(t === "region"));
+  $("selectTool").classList.toggle("chosen", t === "select");
+  $("regionTool").classList.toggle("chosen", t === "region");
+}
+$("selectTool").onclick = () => setTool("select");
+$("regionTool").onclick = () =>
+  setTool(tool === "region" ? "select" : "region");
+$("compare").onclick = () => {
+  reference = !reference;
+  render();
+};
+function coord(ev) {
+  const r = $("canvas").getBoundingClientRect();
+  return [(ev.clientX - r.left) / scale, (ev.clientY - r.top) / scale];
+}
+$("canvas").onpointerdown = (e) => {
+  if (e.button !== 0 || drag) return;
+  const at = coord(e),
+    box = e.target.closest("[data-object]"),
+    id = box?.dataset.object;
+  if (tool === "region") {
+    region = [at[0], at[1], 0, 0];
+    drag = { kind: "region", at, base: S.revision };
+    paint();
+  } else if (reference) return;
+  else if (id) {
+    const r = box.getBoundingClientRect(),
+      resizing =
+        selected.includes(id) &&
+        e.clientX > r.right - 10 &&
+        e.clientY > r.bottom - 10;
+    if (e.shiftKey || e.ctrlKey) {
+      choose(
+        selected.includes(id)
+          ? selected.filter((k) => k !== id)
+          : [...selected, id],
+      );
+      if (!selected.includes(id)) return;
+    } else if (!selected.includes(id)) {
+      const group = obj(id).group;
+      choose(
+        group ? slide().order.filter((k) => obj(k).group === group) : [id],
+      );
+    }
+    drag = {
+      kind: resizing ? "resize" : "move",
+      at,
+      base: S.revision,
+      ids: [...selected],
+      delta: [0, 0],
+    };
+  } else {
+    choose([]);
+    return;
+  }
+  drag.rect = $("canvas").getBoundingClientRect();
+  drag.scale = scale;
+  drag.pointer = e.pointerId;
+  if (drag.kind === "region")
+    drag.marquee = $("canvas").querySelector(".marquee");
+  else {
+    drag.nodes = Array.from(
+      $("canvas").querySelectorAll(".layer.selected"),
+      (n) => [n.dataset.object, n],
+    );
+    if (drag.kind === "move") {
+      drag.guides = guideGeometry(drag.ids);
+      drag.lines = {};
+      for (const axis of ["x", "y"]) {
+        const g = nodes("i", "", "align-guide guide-" + axis);
+        g.hidden = true;
+        $("canvas").append(g);
+        drag.lines[axis] = g;
+      }
+    }
+  }
+  $("canvas").setPointerCapture(e.pointerId);
+  e.preventDefault();
+};
+function edges(o) {
+  const radians = (o.rotation * Math.PI) / 180;
+  const w =
+    Math.abs(o.w * Math.cos(radians)) + Math.abs(o.h * Math.sin(radians));
+  const h =
+    Math.abs(o.w * Math.sin(radians)) + Math.abs(o.h * Math.cos(radians));
+  const cx = o.x + o.w / 2,
+    cy = o.y + o.h / 2;
+  return { x: [cx - w / 2, cx, cx + w / 2], y: [cy - h / 2, cy, cy + h / 2] };
+}
+function guideGeometry(ids) {
+  const active = new Set(ids),
+    fixed = {
+      x: [0, S.deck.width / 2, S.deck.width],
+      y: [0, S.deck.height / 2, S.deck.height],
+    };
+  const moving = { x: [], y: [] };
+  for (const id of slide().order) {
+    const points = edges(obj(id)),
+      target = active.has(id) ? moving : fixed;
+    for (const axis of ["x", "y"]) target[axis].push(...points[axis]);
+  }
+  for (const axis of ["x", "y"]) {
+    const lo = Math.min(...moving[axis]),
+      hi = Math.max(...moving[axis]);
+    moving[axis] = [lo, (lo + hi) / 2, hi];
+  }
+  return { fixed, moving };
+}
+function snapDelta(d, axis, delta, bypass) {
+  const line = d.lines[axis];
+  line.hidden = true;
+  if (bypass || Math.abs(delta) < 1) return delta;
+  let best = 4 / d.scale,
+    offset = 0,
+    aligned = null;
+  for (const edge of d.guides.moving[axis])
+    for (const target of d.guides.fixed[axis]) {
+      const diff = target - (edge + delta);
+      if (Math.abs(diff) < best) {
+        best = Math.abs(diff);
+        offset = diff;
+        aligned = target;
+      }
+    }
+  if (aligned !== null) {
+    line.hidden = false;
+    line.style[axis === "x" ? "left" : "top"] = aligned + "px";
+  }
+  return delta + offset;
+}
+let frame = 0,
+  latestPoint = null;
+function flushPointer() {
+  frame = 0;
+  if (!drag || !latestPoint) return;
+  const d = drag,
+    { clientX, clientY, altKey } = latestPoint;
+  latestPoint = null;
+  const x = (clientX - d.rect.left) / d.scale,
+    y = (clientY - d.rect.top) / d.scale;
+  const [a, b] = d.at;
+  if (d.kind === "region") {
+    region = [
+      Math.min(a, x),
+      Math.min(b, y),
+      Math.abs(x - a),
+      Math.abs(y - b),
+    ].map(Math.round);
+    Object.assign(d.marquee.style, {
+      left: region[0] + "px",
+      top: region[1] + "px",
+      width: region[2] + "px",
+      height: region[3] + "px",
+    });
+    return;
+  }
+  let dx = Math.round(x - a),
+    dy = Math.round(y - b);
+  if (d.kind === "move") {
+    dx = snapDelta(d, "x", dx, altKey);
+    dy = snapDelta(d, "y", dy, altKey);
+  }
+  d.delta = [dx, dy];
+  for (const [id, node] of d.nodes) {
+    const o = obj(id);
+    if (d.kind === "move") node.style.translate = dx + "px " + dy + "px";
+    else {
+      node.style.width = Math.max(1, o.w + dx) + "px";
+      node.style.height = Math.max(1, o.h + dy) + "px";
+    }
+  }
+}
+$("canvas").onpointermove = (e) => {
+  if (!drag || e.pointerId !== drag.pointer) return;
+  latestPoint = e;
+  if (!frame) frame = requestAnimationFrame(flushPointer);
+};
+function stopPointer() {
+  canvasStamp = null;
+  cancelAnimationFrame(frame);
+  frame = 0;
+  latestPoint = null;
+  if (drag?.lines) Object.values(drag.lines).forEach((n) => n.remove());
+  drag = null;
+}
+$("canvas").onpointerup = (e) => {
+  if (!drag || e.pointerId !== drag.pointer) return;
+  latestPoint = e;
+  cancelAnimationFrame(frame);
+  flushPointer();
+  const d = drag;
+  stopPointer();
+  if (d.kind === "region") {
+    selected = slide().order.filter((k) => {
+      const o = obj(k);
+      return (
+        o.x < region[0] + region[2] &&
+        o.x + o.w > region[0] &&
+        o.y < region[1] + region[3] &&
+        o.y + o.h > region[1]
+      );
+    });
+    dockView = "chat";
+    dockOpen = true;
+    setTool("select");
+    focusCanvas(false);
+    render();
+    $("message")?.focus();
+    return;
+  }
+  if (d.delta.every((v) => !v)) return;
+  const ops = [];
+  for (const id of d.ids)
+    for (const [i, key] of (d.kind === "move"
+      ? ["x", "y"]
+      : ["w", "h"]
+    ).entries()) {
+      const v = obj(id)[key] + d.delta[i];
+      ops.push(set(ep(id, key), d.kind === "resize" ? Math.max(1, v) : v));
+    }
+  edit(ops, d.base);
+};
+function cancelPointer(e) {
+  if (!drag || drag.pointer !== e.pointerId) return;
+  stopPointer();
+  region = null;
+  paint();
+}
+$("canvas").onpointercancel = cancelPointer;
+$("canvas").onlostpointercapture = cancelPointer;
+const canvasText = () => {
+  focusCanvas(false);
+  selectInspector("design", true);
+  $("objectText")?.focus();
+};
+$("canvas").ondblclick = canvasText;
+function defaultObject(kind) {
+  return {
+    type: kind,
+    name: names[kind],
+    text:
+      {
+        text: "输入文字",
+        formula: "v = v₀ + at",
+        table: "物理量\t符号\n速度\tv",
+        chart: "甲\t4\n乙\t7\n丙\t5",
+      }[kind] || "",
+    x: Math.round(S.deck.width * 0.2),
+    y: Math.round(S.deck.height * 0.28),
+    w: S.deck.width * 0.32,
+    h: kind === "line" ? 3 : kind === "arrow" ? 28 : S.deck.height * 0.18,
+    rotation: 0,
+    size: kind === "table" || kind === "chart" ? 18 : 32,
+    color: "#223C36",
+    fill: ["rect", "ellipse", "line", "arrow"].includes(kind)
+      ? S.deck.theme.accent
+      : "transparent",
+    bold: false,
+    align: "left",
+    font: "system-ui",
+  };
+}
+async function insert(kind, extra = {}) {
+  const id = uuid(),
+    o = { ...defaultObject(kind), ...extra };
+  const originalDoc = docId,
+    originalPage = pageId;
+  inspector = "design";
+  choose([]);
+  if (
+    (await edit([set(ep(id), o), set(pp("order"), [...slide().order, id])])) &&
+    originalDoc === docId &&
+    originalPage === pageId &&
+    obj(id)
+  )
+    choose([id]);
+}
+$("textTool").onclick = () => insert("text");
+$("shapeTool").onclick = async () => {
+  const body = openDialog("插入对象");
+  const addComponent = async (template) => {
+    $("dialog").close();
+    await insert("component", {
+      ...template,
+      x: S.deck.width * 0.07,
+      y: S.deck.height * 0.12,
+      w: S.deck.width * 0.86,
+      h: S.deck.height * 0.76,
+    });
+  };
+  for (const template of await api("/api/components")) {
+    body.append(button(template.name, () => addComponent(template), "chip"));
+  }
+  body.append(
+    button(
+      "自定义 HTML 演示",
+      () =>
+        addComponent({
+          name: "互动演示",
+          html: "<p>互动演示</p>",
+          parameters: {},
+          actions: [],
+        }),
+      "chip",
+    ),
+  );
+  for (const k of [
+    "rect",
+    "ellipse",
+    "line",
+    "arrow",
+    "formula",
+    "table",
+    "chart",
+  ])
+    body.append(
+      button(
+        names[k],
+        async () => {
+          $("dialog").close();
+          await insert(k);
+        },
+        "chip",
+      ),
+    );
+};
+$("mediaTool").onclick = () => $("asset").click();
+$("asset").onchange = async (e) => {
+  const f = e.target.files[0];
+  try {
+    if (f) {
+      const res = await api("/api/asset", f);
+      await insert(f.type.split("/")[0], { asset: res.asset, name: f.name });
+    }
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    e.target.value = "";
+  }
+};
+function emptySlide() {
+  return {
+    title: "新幻灯片",
+    notes: "",
+    background: S.deck.theme.paper,
+    reference: "",
+    backdrop: "",
+    transition: "fade",
+    order: [],
+    elements: {},
+    steps: [],
+  };
+}
+async function addPage(copy) {
+  const id = uuid(),
+    order = [...S.deck.order];
+  order.splice(order.indexOf(pageId) + 1, 0, id);
+  if (
+    await edit([
+      set(["slides", id], copy ? structuredClone(slide()) : emptySlide()),
+      set(["order"], order),
+    ])
+  )
+    pickPage(id);
+}
+$("addpage").onclick = () => addPage(false);
+$("duppage").onclick = () => addPage(true);
+async function shiftPage(offset) {
+  const a = [...S.deck.order],
+    idx = a.indexOf(pageId),
+    j = idx + offset;
+  if (j < 0 || j >= a.length) return;
+  [a[idx], a[j]] = [a[j], a[idx]];
+  await edit([set(["order"], a)]);
+}
+$("pageup").onclick = () => shiftPage(-1);
+$("pagedown").onclick = () => shiftPage(1);
+$("delpage").onclick = () => {
+  if (S.deck.order.length === 1) return toast("至少保留一页");
+  edit([
+    del(["slides", pageId]),
+    set(
+      ["order"],
+      S.deck.order.filter((k) => k !== pageId),
+    ),
+  ]);
+};
+async function removeObjects() {
+  if (!selected.length) return;
+  const keys = new Set(selected);
+  await edit([
+    ...selected.map((k) => del(ep(k))),
+    set(
+      pp("order"),
+      slide().order.filter((k) => !keys.has(k)),
+    ),
+    set(
+      pp("steps"),
+      slide().steps.filter((s) => !keys.has(s.target)),
+    ),
+  ]);
+}
+async function duplicateObjects() {
+  const ops = [],
+    ids = [];
+  for (const id of selected) {
+    const n = uuid(),
+      o = structuredClone(obj(id));
+    o.x += 12;
+    o.y += 12;
+    ids.push(n);
+    ops.push(set(ep(n), o));
+  }
+  if (
+    ids.length &&
+    (await edit([...ops, set(pp("order"), [...slide().order, ...ids])]))
+  )
+    choose(ids);
+}
+function panel() {
+  stopInlinePreview?.();
+  stopInlinePreview = null;
+  const body = $("panelbody");
+  body.replaceChildren();
+  body.dataset.view = inspector;
+  syncAnimationCues();
+  for (const trigger of document.querySelectorAll("[data-inspector]")) {
+    const on = inspector === trigger.dataset.inspector;
+    trigger.classList.toggle("on", on);
+    trigger.setAttribute("aria-pressed", String(on));
+  }
+  if (inspector !== "design") return renderObjectList(body);
+  if (!selected.length) {
+    const a = section(body, "页面");
+    field(a, "页标题", slide().title, (v, b) => edit([set(pp("title"), v)], b));
+    field(
+      a,
+      "背景颜色",
+      slide().background,
+      (v, b) => edit([set(pp("background"), v), set(pp("backdrop"), "")], b),
+      "color",
+    );
+    field(
+      a,
+      "切换时长（秒）",
+      slide().transitionDuration ?? 0.3,
+      (v, b) => edit([set(pp("transitionDuration"), v)], b),
+      "number",
+    );
+    field(
+      a,
+      "切换效果",
+      slide().transition,
+      (v, b) => edit([set(pp("transition"), v)], b),
+      "",
+      transitions,
+    );
+    const b = section(body, "课件");
+    field(b, "课件名称", S.deck.title, (v, base) =>
+      edit([set(["title"], v)], base),
+    );
+    field(
+      b,
+      "主题色",
+      S.deck.theme.accent,
+      (v, base) => edit([set(["theme", "accent"], v)], base),
+      "color",
+    );
+    b.append(
+      button(
+        "统一页面背景",
+        () => {
+          const color = slide().background;
+          const edits = [set(["theme", "paper"], color)];
+          for (const id of S.deck.order)
+            edits.push(
+              set(["slides", id, "background"], color),
+              set(["slides", id, "backdrop"], ""),
+            );
+          return edit(edits);
+        },
+        "outline",
+      ),
+    );
+    if (S.deck.importReport) {
+      const details = nodes("details");
+      details.append(
+        nodes("summary", "导入说明"),
+        nodes("p", S.deck.importReport.join("\n"), "minor"),
+      );
+      body.append(details);
+    }
+    return;
+  }
+  const id = selected[0],
+    o = obj(id),
+    a = section(
+      body,
+      selected.length === 1 ? o.name : "选中 " + selected.length + " 个对象",
+    );
+  const originalPage = pageId,
+    originalIDs = [...selected];
+  const props = (k, v, b) =>
+    edit(
+      originalIDs.map((id) =>
+        set(["slides", originalPage, "elements", id, k], v),
+      ),
+      b,
+    );
+  if (selected.length === 1) {
+    field(a, "名称", o.name, (v, b) => props("name", v, b));
+    if (o.type === "component") {
+      for (const [key, val] of Object.entries(o.parameters || {})) {
+        const title =
+          {
+            angle: "初始入射角（°）",
+            medium: "初始介质",
+            normal: "显示法线",
+            latitude: "观察纬度（°）",
+            longitude: "初始经度（°）",
+            axis: "显示地轴",
+            daylight: "昼夜分界",
+          }[key] || key;
+        field(
+          a,
+          title,
+          val,
+          (next, b) =>
+            edit(
+              [
+                set(
+                  ["slides", originalPage, "elements", id, "parameters", key],
+                  typeof val === "boolean" ? next === "true" : next,
+                ),
+              ],
+              b,
+            ),
+          typeof val === "number" ? "number" : "text",
+          typeof val === "boolean"
+            ? { true: "开", false: "关" }
+            : key === "medium" && ["air-glass", "glass-air"].includes(val)
+              ? { "air-glass": "空气 → 玻璃", "glass-air": "玻璃 → 空气" }
+              : null,
+        );
+      }
+      const details = nodes("details");
+      details.append(nodes("summary", "编辑组件源码"));
+      a.append(details);
+      field(details, "HTML", o.html, (v, b) => props("html", v, b), "textarea");
+      field(
+        details,
+        "参数 JSON",
+        JSON.stringify(o.parameters || {}),
+        (v, b) => props("parameters", JSON.parse(v), b),
+        "textarea",
+      );
+      field(
+        details,
+        "动作名称（逗号分隔）",
+        (o.actions || []).join(", "),
+        (v, b) =>
+          props(
+            "actions",
+            v
+              .split(",")
+              .map((k) => k.trim())
+              .filter(Boolean),
+            b,
+          ),
+      );
+    } else if (!["image", "video", "audio"].includes(o.type)) {
+      const f = field(
+        a,
+        o.type === "table"
+          ? "表格（Tab 分列）"
+          : o.type === "chart"
+            ? "数据（名称与数值用 Tab 分隔）"
+            : "内容",
+        o.text,
+        (v, b) => props("text", v, b),
+        "textarea",
+      );
+      f.id = "objectText";
+      f.rows = 3;
+    }
+  }
+  const g = nodes("div", "", "fieldgrid");
+  a.append(g);
+  for (const [k, label] of Object.entries({
+    x: "X",
+    y: "Y",
+    w: "宽度",
+    h: "高度",
+    rotation: "旋转 °",
+    size: "字号",
+  }))
+    field(g, label, o[k], (v, b) => props(k, v, b), "number");
+  const s = section(body, "外观"),
+    grid = nodes("div", "", "fieldgrid");
+  s.append(grid);
+  field(grid, "文字颜色", o.color, (v, b) => props("color", v, b), "color");
+  field(
+    grid,
+    "填充",
+    o.fill === "transparent" ? "#ffffff" : o.fill,
+    (v, b) => props("fill", v, b),
+    "color",
+  );
+  field(s, "字体", o.font, (v, b) => props("font", v, b), "", {
+    "system-ui": "系统字体",
+    serif: "衬线",
+    "Microsoft YaHei": "微软雅黑",
+    KaiTi: "楷体",
+    "Cambria Math": "Cambria Math",
+  });
+  const btns = nodes("div", "", "buttonline");
+  s.append(btns);
+  btns.append(
+    button("加粗", () => props("bold", !o.bold)),
+    button("透明填充", () => props("fill", "transparent")),
+  );
+  field(s, "对齐", o.align, (v, b) => props("align", v, b), "", {
+    left: "左对齐",
+    center: "居中",
+    right: "右对齐",
+  });
+  const row = nodes("div", "", "buttonline");
+  body.append(row);
+  row.append(
+    button("置底", () =>
+      edit([
+        set(pp("order"), [
+          ...selected,
+          ...slide().order.filter((k) => !selected.includes(k)),
+        ]),
+      ]),
+    ),
+    button("置顶", () =>
+      edit([
+        set(pp("order"), [
+          ...slide().order.filter((k) => !selected.includes(k)),
+          ...selected,
+        ]),
+      ]),
+    ),
+    button("复制", duplicateObjects),
+    button("删除", removeObjects),
+    button("添加动画", addStep),
+  );
+  arrangeSelection(body);
+}
+function arrangeSelection(root) {
+  const acts = nodes("div", "", "buttonline");
+  root.append(acts);
+  if (selected.length >= 2) {
+    for (const [label, axis] of [
+      ["左对齐", "x"],
+      ["顶对齐", "y"],
+    ])
+      acts.append(
+        button(label, () => {
+          const v = Math.min(...selected.map((k) => obj(k)[axis]));
+          return edit(selected.map((k) => set(ep(k, axis), v)));
+        }),
+      );
+    acts.append(
+      button("组合", () => {
+        const g = uuid();
+        return edit(selected.map((id) => set(ep(id, "group"), g)));
+      }),
+    );
+  }
+  if (selected.some((id) => obj(id).group))
+    acts.append(
+      button("取消组合", () =>
+        edit(
+          selected
+            .filter((id) => obj(id).group)
+            .map((id) => del(ep(id, "group"))),
+        ),
+      ),
+    );
+}
+let currentDraft = "",
+  shownFeedback,
+  shownPageOrder,
+  shownSessionMarker,
+  feedbackSending = false;
+function renderDock(keepNotes = false) {
+  const chat = dockView === "chat";
+  $("dock").classList.toggle("collapsed", !dockOpen);
+  $("conversation").hidden = !dockOpen || !chat;
+  $("notesPane").hidden = !dockOpen || chat;
+  for (const [id, on] of [
+    ["agentTab", chat],
+    ["notesTab", !chat],
+  ]) {
+    $(id).classList.toggle("on", on);
+    $(id).setAttribute("aria-pressed", String(on && dockOpen));
+  }
+  const toggle = $("dockToggle");
+  toggle.setAttribute("aria-expanded", String(dockOpen));
+  toggle.title = dockOpen ? "收起下方面板" : "展开下方面板";
+  toggle.setAttribute("aria-label", toggle.title);
+  if (!dockOpen) return;
+  if (!chat) {
+    if (!keepNotes || !$("notesPane").firstChild) {
+      const pane = $("notesPane");
+      pane.replaceChildren();
+      const pid = pageId;
+      field(
+        pane,
+        "演讲备注",
+        slide().notes,
+        (v, base) => edit([set(["slides", pid, "notes"], v)], base),
+        "textarea",
+      );
+    }
+    return;
+  }
+  const key = docId + "/" + pageId;
+  if (key !== currentDraft) {
+    currentDraft = key;
+    $("message").value = restoreDraft(key) || "";
+  }
+  $("sendFeedback").disabled = feedbackSending || attachingFiles.has(currentDraft) || !SessionDock.ready || SessionDock.pending || !$("message").value.trim();
+  $("pairSession").textContent = SessionDock.describe();
+  $("pairSession").title = SessionDock.describe();
+  $("connectAgent").hidden = SessionDock.bound || SessionDock.pending;
+  $("connectAgent").textContent =
+    workerModel && workerDeck === docId
+      ? "已连接 · " + workerModel
+      : "连接 Agent 模型";
+  const where =
+    selected.map((k) => obj(k).name).join("、") ||
+    (region ? "圈选区域" : "整页");
+  $("feedbackContext").textContent =
+    "第 " +
+    (S.deck.order.indexOf(pageId) + 1) +
+    " 页 · " +
+    where +
+    " · 步骤 " +
+    step;
+  $("feedbackContext").title = $("feedbackContext").textContent;
+  if (S.feedback === shownFeedback && S.deck.order === shownPageOrder && shownSessionMarker === SessionDock.marker) return;
+  shownSessionMarker = SessionDock.marker;
+  shownFeedback = S.feedback;
+  shownPageOrder = S.deck.order;
+  const log = $("feedbackLog"),
+    oldScroll = log.scrollTop;
+  const entries = S.feedback
+    .slice()
+    .reverse()
+    .map((f) => {
+      const row = nodes("div", "", "feedback");
+      const page = S.deck.order.indexOf(f.context.slide);
+      const status = {
+        pending: "待处理",
+        needs_input: "需要补充",
+        resolved: "已处理",
+      }[f.state];
+      row.append(
+        nodes(
+          "small",
+          status +
+            " · " +
+            (page < 0 ? "原页已删除" : "第 " + (page + 1) + " 页"),
+        ),
+        nodes("p", f.message),
+      );
+      if (f.reply) row.append(nodes("small", f.reply));
+      return row;
+    });
+  const linked = SessionDock.history.map(f => {
+    const row=nodes("div","","feedback");
+    row.append(nodes("small",(f.label || f.host || "外部会话")+" · "+SessionDock.labels[f.state]+" · 第 "+f.context.pageNumber+" 页"),
+               nodes("p", f.message));
+    if(f.reply)row.append(nodes("small",f.reply));
+    if(f.state==="queued" && ["busy","sent","uncertain","unavailable","dispatching"].includes(f.wake))
+      row.append(nodes("small",({busy:"聊天忙碌，稍后提醒",sent:"已发唤醒提醒，尚未领取",uncertain:"提醒结果未确认，等待会话领取",unavailable:"共享服务不可达，留言仍在队列",dispatching:"提醒已提交或正在确认"})[f.wake]));
+    return row;
+  });
+  entries.unshift(...linked);
+  log.replaceChildren(
+    ...(entries.length ? entries : [nodes("span", "暂无反馈", "minor")]),
+  );
+  log.scrollTop = oldScroll;
+}
+function showDock(view, focus = false) {
+  dockView = view;
+  dockOpen = true;
+  renderDock();
+  if (focus) $("message").focus();
+}
+$("message").oninput = (e) => {
+  messageDraft.set(currentDraft, e.target.value);
+  $("sendFeedback").disabled = feedbackSending || attachingFiles.has(currentDraft) || !SessionDock.ready || SessionDock.pending || !e.target.value.trim();
+};
+async function sendFeedback() {
+  const key = currentDraft,
+    message = $("message").value;
+  if (feedbackSending || attachingFiles.has(key) || !message.trim()) return;
+  feedbackSending = true;
+  $("sendFeedback").disabled = true;
+  try {
+    const context = { slide: pageId, selection: [...selected], region, step };
+    if (await SessionDock.send(context, message.trim(), S.revision)) {
+      if (restoreDraft(key) === message) {
+        messageDraft.set(key, "");
+        if (key === currentDraft) $("message").value = "";
+      }
+    }
+  } catch(error) {
+    toast(error.message);
+    await SessionDock.refresh().catch(()=>{});
+  } finally {
+    feedbackSending = false;
+    if (S) renderDock(true);
+  }
+}
+$("sendFeedback").onclick = sendFeedback;
+$("message").onkeydown = (e) => {
+  if (!e.isComposing && e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+    e.preventDefault();
+    sendFeedback();
+  }
+};
+$("agentTab").onclick = () => showDock("chat", true);
+$("notesTab").onclick = () => showDock("notes");
+$("dockToggle").onclick = () => {
+  dockOpen = !dockOpen;
+  renderDock();
+};
+const grip = $("dockGrip"),
+  dock = $("dock");
+function sizeDock(value) {
+  const height = Math.max(116, Math.min(innerHeight * 0.46, value));
+  dock.style.setProperty("--dock-height", height + "px");
+  dock.classList.add("sized");
+}
+new ResizeObserver(() => {
+  grip.setAttribute("aria-valuemin", "116");
+  grip.setAttribute("aria-valuemax", String(Math.round(innerHeight * 0.46)));
+  grip.setAttribute(
+    "aria-valuenow",
+    String(Math.round(dock.getBoundingClientRect().height)),
+  );
+}).observe(dock);
+grip.onpointerdown = (e) => {
+  if (!e.isPrimary || e.button !== 0) return;
+  grip.setPointerCapture(e.pointerId);
+  const startY = e.clientY,
+    startHeight = dock.getBoundingClientRect().height;
+  grip.onpointermove = (move) => {
+    if (move.pointerId === e.pointerId)
+      sizeDock(startHeight + startY - move.clientY);
+  };
+};
+grip.onlostpointercapture = () => {
+  grip.onpointermove = null;
+};
+grip.ondblclick = () => dock.classList.remove("sized");
+grip.onkeydown = (e) => {
+  if (!["ArrowUp", "ArrowDown", "Home"].includes(e.key)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.key === "Home") grip.ondblclick();
+  else
+    sizeDock(
+      dock.getBoundingClientRect().height + (e.key === "ArrowUp" ? 24 : -24),
+    );
+};
+$("pairSession").onclick = () => SessionDock.dialog().catch(e=>toast(e.message));
+$("connectAgent").onclick = () =>
+  configureAgent().catch((e) => toast(e.message));
+function findText() {
+  const body = openDialog("查找课件内容"),
+    input = nodes("input"),
+    list = nodes("div", "", "importlist");
+  input.placeholder = "输入文字、公式或对象名称";
+  input.setAttribute("aria-label", "搜索课件");
+  body.append(input, list);
+  const run = () => {
+    list.replaceChildren();
+    const q = input.value.trim().toLowerCase();
+    for (const [i, id] of S.deck.order.entries()) {
+      const page = S.deck.slides[id],
+        items = page.order.filter((k) =>
+          (page.elements[k].name + " " + page.elements[k].text)
+            .toLowerCase()
+            .includes(q),
+        );
+      if (
+        !q ||
+        items.length ||
+        (page.title + " " + page.notes).toLowerCase().includes(q)
+      ) {
+        list.append(
+          button(
+            i + 1 + "　" + page.title,
+            () => {
+              $("dialog").close();
+              pickPage(id);
+              if (q && items.length) choose([items[0]]);
+            },
+            "deck-row",
+          ),
+        );
+      }
+    }
+  };
+  input.oninput = run;
+  run();
+  input.focus();
+}
+$("search").onclick = findText;
+async function configureAgent() {
+  const info = await api("/api/agent"),
+    body = openDialog("连接 Agent 模型");
+  const config = { endpoint: "http://127.0.0.1:11434/v1", model: "", key: "" };
+  body.append(button("绑定已有会话", () => SessionDock.dialog(), "outline"));
+  body.append(
+    nodes(
+      "p",
+      "已在 Codex、WorkBuddy 或 DSH 打开聊天时，可绑定已有会话。要直接调用模型，请填写下面的接口。",
+      "minor",
+    ),
+  );
+  const controls = {};
+  for (const [key, label] of Object.entries({
+    endpoint: "兼容接口地址",
+    model: "模型名",
+    key: "API Key（可选）",
+  })) {
+    const lab = nodes("label", label),
+      input = nodes("input");
+    input.type = key === "key" ? "password" : "text";
+    input.value = config[key];
+    lab.append(input);
+    body.append(lab);
+    controls[key] = input;
+  }
+  body.append(
+    button(
+      "启用模型",
+      async () => {
+        const values = Object.fromEntries(
+          Object.entries(controls).map(([k, v]) => [k, v.value]),
+        );
+        const r = await api("/api/agent", {
+          ...values,
+          enabled: true,
+          id: docId,
+        });
+        workerModel = r.model;
+        workerDeck = r.deck;
+        $("dialog").close();
+        renderDock(true);
+      },
+      "primary",
+    ),
+  );
+  if (info.model)
+    body.append(
+      button("停止接收新反馈", async () => {
+        await api("/api/agent", { enabled: false });
+        workerModel = "";
+        $("dialog").close();
+        renderDock(true);
+      }),
+    );
+}
+let copiedSteps = [];
+let activeAnimation = null;
+let stopInlinePreview = null;
+function replaceEffect(step, key, target) {
+  if (step.effect === key) return;
+  for (const field of ["path", "direction", "bookmark", "unit", "action"])
+    delete step[field];
+  step.effect = key;
+  if (key === "custom-path") step.path = "M 0 0 L 0.25 0";
+  if (key === "component") step.action = target.actions[0];
+}
+function previewStep(container, step) {
+  const canvas = nodes("div"),
+    size = { width: 280, height: 130 };
+  const sample = {
+    ...slide(),
+    order: [step.target],
+    elements: {
+      [step.target]: { ...obj(step.target), x: 20, y: 20, w: 240, h: 90 },
+    },
+    steps: [{ ...step, trigger: "with", delay: 0 }],
+  };
+  container.replaceChildren(canvas);
+  Classpage.mount(canvas, size, sample, source, true);
+  Classpage.fit(canvas, container, size);
+  const cancel = Classpage.animate(canvas, sample, 0);
+  return () => {
+    cancel();
+    container.replaceChildren();
+  };
+}
+function directionOptions(effect, current) {
+  const { name, group } = StudioMotion.describe(effect);
+  if (group !== "in" && group !== "out") return null;
+  let options;
+  if (["Fly", "Crawl", "Peek", "Wipe"].includes(name)) {
+    options = {
+      0: "默认",
+      1: "上",
+      2: "右",
+      3: "下",
+      4: "左",
+      6: "左上",
+      7: "右上",
+      8: "右下",
+      9: "左下",
+    };
+  } else if (["Blinds", "Split", "Stretch"].includes(name)) {
+    options = { 0: "默认", 16: "水平", 17: "垂直" };
+  } else return null;
+  if (current && !(current in options))
+    options[current] = "原方向（" + current + "）";
+  return options;
+}
+
+function stepLocation() {
+  return { doc: docId, page: pageId, base: S.revision, steps: slide().steps };
+}
+function here(loc) {
+  return loc.doc === docId && loc.page === pageId;
+}
+function activateAnimation(index) {
+  const loc = stepLocation();
+  activeAnimation = { ...loc, index, stamp: JSON.stringify(loc.steps) };
+  choose([loc.steps[index].target]);
+}
+function selectedAnimation(loc) {
+  if (selected.length !== 1) return -1;
+  const target = selected[0];
+  if (activeAnimation && here(activeAnimation) &&
+      activeAnimation.stamp === JSON.stringify(loc.steps) &&
+      loc.steps[activeAnimation.index]?.target === target) return activeAnimation.index;
+  const i = loc.steps.findIndex(s => s.target === target);
+  return i >= 0 && !loc.steps.slice(i + 1).some(s => s.target === target) ? i : -1;
+}
+async function commitSteps(loc, steps, next = -1) {
+  if (!here(loc)) return false;
+  const pane = $("panelbody");
+  if (pane.inert) return false;
+  pane.inert = true;
+  pane.setAttribute("aria-busy", "true");
+  let ok;
+  try {
+    ok = await edit([set(["slides", loc.page, "steps"], steps)], loc.base);
+  } finally {
+    pane.inert = false;
+    pane.removeAttribute("aria-busy");
+  }
+  if (
+    ok &&
+    here(loc) &&
+    JSON.stringify(slide().steps) === JSON.stringify(steps)
+  ) {
+    if (next >= 0 && steps[next]) activateAnimation(next);
+    else {
+      activeAnimation = null;
+      panel();
+    }
+    if (inspector === "time" && document.activeElement === document.body) {
+      const target = pane.querySelector(".current .step-pick") || pane.querySelector(".timeline-actions button:not(:disabled)");
+      target?.focus({preventScroll:true});
+    }
+  }
+  return ok;
+}
+function makeStep(effect, target, trigger) {
+  const s = { effect, target, trigger, duration: 0.5, delay: 0 };
+  if (effect === "custom-path") s.path = "M 0 0 L 0.25 0";
+  if (effect === "component") s.action = obj(target).actions[0];
+  return s;
+}
+async function addStep() {
+  if (!selected.length) return toast("先选择需要动画的对象");
+  const loc = stepLocation(),
+    targets = [...selected];
+  const key = await MotionGallery.pick(targets.map(obj));
+  if (!key || !here(loc)) return;
+  inspector = "time";
+  showInspector(true);
+  const added = targets.map((id, i) => makeStep(key, id, i ? "with" : "click"));
+  if (
+    await commitSteps(
+      loc,
+      [...loc.steps, ...added],
+      targets.length === 1 ? loc.steps.length : -1,
+    )
+  )
+    MotionGallery.remember(key);
+}
+function reorderAnimation(loc, from, to) {
+  if (
+    from === to ||
+    from < 0 ||
+    to < 0 ||
+    from >= loc.steps.length ||
+    to >= loc.steps.length
+  )
+    return;
+  const next = [...loc.steps];
+  next.splice(to, 0, next.splice(from, 1)[0]);
+  return commitSteps(loc, next, to);
+}
+function syncAnimationCues() {
+  const canvas = $("canvas");
+  canvas.querySelectorAll(".motion-cue").forEach((n) => n.remove());
+  if (inspector !== "time" || reference) return;
+  const perObject = new Map();
+  Classpage.groups(slide().steps).forEach((items, group) => {
+    for (const s of items) {
+      if (!perObject.has(s.target)) perObject.set(s.target, new Set());
+      perObject.get(s.target).add(group);
+    }
+  });
+  for (const layer of canvas.querySelectorAll("[data-object]")) {
+    const nums = perObject.get(layer.dataset.object);
+    if (!nums) continue;
+    const values = [...nums].map((n) => n || "自动");
+    const cue = nodes(
+      "span",
+      values.slice(0, 3).join("·") + (values.length > 3 ? "…" : ""),
+      "motion-cue",
+    );
+    cue.classList.toggle("inside", obj(layer.dataset.object).x < 24);
+    cue.title = "播放步 " + values.join("、");
+    layer.append(cue);
+  }
+}
+function renderTimeline(body) {
+  const loc = stepLocation(),
+    idx = selectedAnimation(loc);
+  const title = nodes("div", "", "timeline-head");
+  title.append(
+    nodes("h3", "动画窗格"),
+    nodes("span", loc.steps.length + " 项", "timeline-count"),
+  );
+  body.append(title);
+  const actions = nodes("div", "", "timeline-actions");
+  const add = button("＋ 添加效果", addStep, "primary");
+  add.disabled = !selected.length;
+  add.title = selected.length
+    ? "为选中对象添加效果"
+    : "请先在画布或图层中选择对象";
+  actions.append(add);
+  const copy = button("复制动画", () => {
+    copiedSteps = structuredClone(
+      loc.steps.filter((s) => s.target === selected[0]),
+    );
+    panel();
+  });
+  copy.disabled =
+    selected.length !== 1 || !loc.steps.some((s) => s.target === selected[0]);
+  const paste = button("粘贴动画", () => {
+    const added = selected.flatMap((target) =>
+      copiedSteps.map((s) => ({ ...s, target })),
+    );
+    return commitSteps(
+      loc,
+      [...loc.steps, ...added],
+      selected.length === 1 ? loc.steps.length : -1,
+    );
+  });
+  paste.disabled =
+    !selected.length ||
+    !copiedSteps.length ||
+    !copiedSteps.every(
+      (s) =>
+        MotionGallery.allowed(s.effect, selected.map(obj)) &&
+        (s.effect !== "component" ||
+          selected.every((id) => obj(id).actions.includes(s.action))),
+    );
+  actions.append(copy, paste);
+  body.append(actions);
+  if (!loc.steps.length) {
+    body.append(
+      nodes(
+        "p",
+        selected.length
+          ? "点击「添加效果」为所选对象安排动画。"
+          : "选中画布上的对象，即可添加动画。",
+        "motion-empty",
+      ),
+    );
+    return;
+  }
+  const list = nodes("ol", "", "timeline-list");
+  list.setAttribute("aria-label", "本页动画顺序");
+  const groups = Classpage.groups(loc.steps).flatMap((items, n) =>
+    items.map(() => n),
+  );
+  loc.steps.forEach((s, i) => {
+    const row = nodes("li", "", "step");
+    row.draggable = true;
+    row.dataset.index = i;
+    const target = obj(s.target),
+      name = target.name,
+      label = MotionGallery.label(s.effect);
+    const excerpt = (target.text || "").replace(/\s+/g, " ").trim();
+    const caption =
+      excerpt && !excerpt.startsWith(name)
+        ? name + " · " + excerpt
+        : excerpt || name;
+    const pick = button(
+      "",
+      () => {
+        activateAnimation(i);
+        $("panelbody")
+          .querySelector('[data-index="' + i + '"] button')
+          ?.focus({ preventScroll: true });
+      },
+      "step-pick",
+    );
+    const group = nodes("span", String(groups[i] || "自动"), "step-number");
+    const info = nodes("span", "", "step-caption");
+    info.append(
+      nodes("strong", caption),
+      nodes("small", label + " · " + triggers[s.trigger]),
+    );
+    pick.title = caption + " · " + label + " · " + triggers[s.trigger];
+    pick.append(group, MotionArt.icon(s.effect), info);
+    pick.title =
+      "播放步 " +
+      group.textContent +
+      " · " +
+      name +
+      " · " +
+      label +
+      " · " +
+      triggers[s.trigger];
+    pick.setAttribute("aria-pressed", String(i === idx));
+    const more = button("⋯", () => editStep(i), "step-options");
+    more.title = "编辑" + label + "的效果选项";
+    more.setAttribute("aria-label", more.title);
+    row.classList.toggle("current", i === idx);
+    row.append(pick, more);
+    row.ondragstart = (e) =>
+      e.dataTransfer.setData(
+        "application/x-classpage-step",
+        JSON.stringify([loc.doc, loc.page, loc.base, i]),
+      );
+    row.ondragover = (e) => {
+      if (e.dataTransfer.types.includes("application/x-classpage-step")) {
+        e.preventDefault();
+        row.classList.add("drop-target");
+      }
+    };
+    row.ondragleave = () => row.classList.remove("drop-target");
+    row.ondragend = () =>
+      list
+        .querySelectorAll(".drop-target")
+        .forEach((n) => n.classList.remove("drop-target"));
+    row.ondrop = (e) => {
+      row.classList.remove("drop-target");
+      const raw = e.dataTransfer.getData("application/x-classpage-step");
+      if (!raw) return;
+      e.preventDefault();
+      let data;
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        return;
+      }
+      if (
+        Array.isArray(data) &&
+        data[0] === loc.doc &&
+        data[1] === loc.page &&
+        data[2] === loc.base &&
+        Number.isInteger(data[3])
+      )
+        reorderAnimation(loc, data[3], i);
+    };
+    pick.onkeydown = (e) => {
+      if (e.key === "Delete") {
+        e.preventDefault();
+        e.stopPropagation();
+        commitSteps(
+          loc,
+          loc.steps.filter((_, n) => n !== i),
+        );
+        return;
+      }
+      if (!["ArrowUp", "ArrowDown"].includes(e.key)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const next = Math.max(
+        0,
+        Math.min(loc.steps.length - 1, i + (e.key === "ArrowUp" ? -1 : 1)),
+      );
+      if (e.altKey) reorderAnimation(loc, i, next);
+      else list.children[next].querySelector("button").click();
+    };
+    list.append(row);
+  });
+  body.append(list);
+  if (idx < 0) return;
+  const s = loc.steps[idx];
+  const bar = nodes("div", "", "timeline-order");
+  const up = button("上移", () => reorderAnimation(loc, idx, idx - 1));
+  up.disabled = idx === 0;
+  const down = button("下移", () => reorderAnimation(loc, idx, idx + 1));
+  down.disabled = idx === loc.steps.length - 1;
+  const remove = button("删除效果", () =>
+    commitSteps(
+      loc,
+      loc.steps.filter((_, n) => n !== idx),
+    ),
+  );
+  bar.append(up, down, remove);
+  body.append(bar);
+  const details = nodes("section", "", "step-settings"),
+    h = nodes("h3", MotionGallery.label(s.effect));
+  h.prepend(MotionArt.icon(s.effect));
+  details.append(h);
+  function change(k, value) {
+    const next = [...loc.steps];
+    next[idx] = { ...s, [k]: value };
+    return commitSteps(loc, next, idx);
+  }
+  field(
+    details,
+    "开始方式",
+    s.trigger,
+    (v) => change("trigger", v),
+    "",
+    triggers,
+  );
+  const times = nodes("div", "", "fieldgrid");
+  for (const [k, title, max] of [
+    ["duration", "持续时间（秒）", 20],
+    ["delay", "延迟（秒）", 120],
+  ]) {
+    const input = field(times, title, s[k], (v) => change(k, v), "number");
+    input.min = 0;
+    input.max = max;
+    input.step = 0.1;
+  }
+  const directions = directionOptions(s.effect, s.direction);
+  if (directions) {
+    field(
+      details,
+      "方向",
+      s.direction || 0,
+      (v) => change("direction", Number(v)),
+      "",
+      directions,
+    );
+  }
+  const tools = nodes("div", "", "motion-command-strip"),
+    sample = nodes("div", "", "effect-preview");
+  tools.append(
+    button(
+      "预览",
+      () => {
+        stopInlinePreview?.();
+        stopInlinePreview = previewStep(sample, s);
+      },
+      "outline",
+    ),
+    button(
+      "更换效果",
+      async () => {
+        const key = await MotionGallery.pick([obj(s.target)], s.effect);
+        if (!key || key === s.effect || !here(loc)) return;
+        const next = [...loc.steps];
+        next[idx] = { ...s };
+        replaceEffect(next[idx], key, obj(s.target));
+        if (await commitSteps(loc, next, idx)) MotionGallery.remember(key);
+      },
+      "outline",
+    ),
+    button("更多选项", () => editStep(idx), "outline"),
+  );
+  details.append(times, tools, sample);
+  body.append(details);
+}
+function renderObjectList(b) {
+  if (inspector === "layers") {
+    b.append(nodes("h3", "本页图层"));
+    if (!slide().order.length) b.append(nodes("p", "本页还没有对象", "minor"));
+    for (const id of [...slide().order].reverse()) {
+      const layer = obj(id),
+        item = button(
+          layer.name,
+          () => choose([id]),
+          "chip" + (selected.includes(id) ? " on" : ""),
+        );
+      item.dataset.type = layer.type;
+      item.dataset.objectId = id;
+      item.setAttribute("aria-pressed", String(selected.includes(id)));
+      item.setAttribute("aria-label", layer.name);
+      item.title = names[layer.type] + " · " + layer.name;
+      b.append(item);
+    }
+    return;
+  }
+  renderTimeline(b);
+}
+function editStep(i) {
+  const body = openDialog("编辑动画"),
+    s = structuredClone(slide().steps[i]);
+  const loc = stepLocation();
+  const steps = structuredClone(slide().steps);
+  const groupOf = MotionGallery.family;
+  const groupBox = nodes("div", "", "effect-current"),
+    paramBox = nodes("div");
+  const selectEffect = (k) => {
+    s.effect = k;
+    paramBox.replaceChildren();
+    if (k === "component") {
+      const actions = obj(s.target).actions;
+      if (!actions.includes(s.action)) s.action = actions[0];
+      field(
+        paramBox,
+        "组件动作",
+        s.action,
+        (v) => (s.action = v),
+        "",
+        Object.fromEntries(actions.map((a) => [a, a])),
+      );
+    } else delete s.action;
+    if (obj(s.target).type === "text" && ["in", "out"].includes(groupOf(k)))
+      field(
+        paramBox,
+        "文字播放方式",
+        s.unit || "object",
+        (v) => (s.unit = v),
+        "",
+        { object: "整体", paragraph: "逐段", word: "逐词", char: "逐字" },
+      );
+    if (k === "media-MediaPlayFromBookmark")
+      field(
+        paramBox,
+        "书签位置（秒）",
+        s.bookmark || 0,
+        (v) => (s.bookmark = v),
+        "number",
+      );
+    if (groupOf(k) === "path") {
+      const path = s.path || StudioCatalog.effects[k]?.path || "M 0 0 L 0.25 0";
+      if (k === "custom-path") s.path = path;
+      const details = nodes("details");
+      details.append(nodes("summary", "编辑路径坐标"));
+      const input = field(
+        details,
+        "路径（页面宽高为 1）",
+        path,
+        (v) => {
+          s.path = v;
+          drawPath(v);
+        },
+        "textarea",
+      );
+      const pad = nodes("canvas", "", "path-pad");
+      pad.width = 360;
+      pad.height = Math.round((360 * S.deck.height) / S.deck.width);
+      pad.title = "从起点拖动绘制路径";
+      pad.setAttribute("aria-label", pad.title);
+      paramBox.append(nodes("label", "运动轨迹 · 拖动可重画"), pad, details);
+      const ctx = pad.getContext("2d");
+      let points = [];
+      function drawPath(value) {
+        ctx.clearRect(0, 0, pad.width, pad.height);
+        const curve = document.createElementNS(
+          "http://www.w3.org/2000/svg",
+          "path",
+        );
+        curve.setAttribute("d", value.replace(/\s+[Ee]\s*$/, ""));
+        const length = curve.getTotalLength();
+        if (!length) return;
+        const pts = Array.from({ length: 120 }, (_, i) =>
+          curve.getPointAtLength((i * length) / 119),
+        );
+        const xs = pts.map((p) => p.x * pad.width),
+          ys = pts.map((p) => p.y * pad.height);
+        const left = Math.min(...xs),
+          top = Math.min(...ys),
+          w = Math.max(...xs) - left,
+          h = Math.max(...ys) - top;
+        const k = Math.min(
+          (pad.width - 30) / Math.max(1, w),
+          (pad.height - 22) / Math.max(1, h),
+        );
+        const ox = (pad.width - w * k) / 2 - left * k,
+          oy = (pad.height - h * k) / 2 - top * k;
+        ctx.beginPath();
+        pts.forEach((p, i) =>
+          ctx[i ? "lineTo" : "moveTo"](ox + xs[i] * k, oy + ys[i] * k),
+        );
+        ctx.strokeStyle = "#187965";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(ox + xs[0] * k, oy + ys[0] * k, 4, 0, 2 * Math.PI);
+        ctx.fillStyle = "#c8673e";
+        ctx.fill();
+      }
+      drawPath(path);
+      function point(e) {
+        const r = pad.getBoundingClientRect();
+        return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
+      }
+      pad.onpointerdown = (e) => {
+        pad.setPointerCapture(e.pointerId);
+        points = [point(e)];
+        ctx.clearRect(0, 0, pad.width, pad.height);
+        ctx.beginPath();
+        ctx.moveTo(points[0][0] * pad.width, points[0][1] * pad.height);
+      };
+      pad.onpointermove = (e) => {
+        if (!pad.hasPointerCapture(e.pointerId) || points.length >= 900) return;
+        const p = point(e);
+        points.push(p);
+        ctx.lineTo(p[0] * pad.width, p[1] * pad.height);
+        ctx.strokeStyle = "#187965";
+        ctx.stroke();
+      };
+      pad.onpointerup = () => {
+        if (points.length < 2) return;
+        s.path =
+          "M 0 0 " +
+          points
+            .slice(1)
+            .map(
+              (p) =>
+                "L " + p.map((v, i) => (v - points[0][i]).toFixed(4)).join(" "),
+            )
+            .join(" ");
+        input.value = s.path;
+      };
+    }
+    const directions = directionOptions(k, s.direction);
+    if (directions)
+      field(
+        paramBox,
+        "方向",
+        s.direction || 0,
+        (v) => (s.direction = Number(v)),
+        "",
+        directions,
+      );
+  };
+  const changeEffect = button(
+    "更换效果",
+    async () => {
+      const key = await MotionGallery.pick([obj(s.target)], s.effect);
+      if (!key || key === s.effect) return;
+      replaceEffect(s, key, obj(s.target));
+      selectEffect(key);
+      drawChoice();
+    },
+    "outline",
+  );
+  function drawChoice() {
+    groupBox.replaceChildren(
+      MotionArt.icon(s.effect),
+      nodes("strong", MotionGallery.label(s.effect)),
+      changeEffect,
+    );
+  }
+  drawChoice();
+  body.append(groupBox, paramBox);
+  selectEffect(s.effect);
+  field(body, "触发", s.trigger, (v) => (s.trigger = v), "", triggers);
+  field(body, "持续时间（秒）", s.duration, (v) => (s.duration = v), "number");
+  field(body, "延迟（秒）", s.delay, (v) => (s.delay = v), "number");
+  const preview = nodes("div", "", "effect-preview");
+  let stopPreview;
+  body.append(
+    button(
+      "预览效果",
+      () => {
+        stopPreview?.();
+        stopPreview = previewStep(preview, s);
+      },
+      "outline",
+    ),
+    preview,
+  );
+  $("dialog").addEventListener(
+    "close",
+    () => {
+      stopPreview?.();
+      preview.replaceChildren();
+    },
+    { once: true },
+  );
+  body.append(
+    button(
+      "应用",
+      async () => {
+        steps[i] = s;
+        $("dialog").close();
+        if (await commitSteps(loc, steps, i)) MotionGallery.remember(s.effect);
+      },
+      "primary",
+    ),
+  );
+}
+const narrow = matchMedia("(max-width: 820px)");
+function showInspector(open) {
+  if (
+    open &&
+    narrow.matches &&
+    $("workspace").classList.contains("focus-canvas")
+  )
+    focusCanvas(false);
+  $("workspace").classList.toggle("inspector-open", open && narrow.matches);
+  $("inspectorToggle").setAttribute(
+    "aria-expanded",
+    String(open && narrow.matches),
+  );
+}
+function selectInspector(view, reveal = false) {
+  inspector = view;
+  if (reveal) showInspector(true);
+  panel();
+}
+for (const trigger of document.querySelectorAll("[data-inspector]")) {
+  trigger.onclick = () => selectInspector(trigger.dataset.inspector);
+  trigger.onkeydown = (e) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const tabs = [...document.querySelectorAll("[data-inspector]")];
+    const index = tabs.indexOf(trigger);
+    const next =
+      e.key === "Home"
+        ? 0
+        : e.key === "End"
+          ? tabs.length - 1
+          : (index + (e.key === "ArrowLeft" ? -1 : 1) + tabs.length) %
+            tabs.length;
+    tabs[next].click();
+    tabs[next].focus();
+  };
+}
+$("inspectorToggle").onclick = () =>
+  showInspector(!$("workspace").classList.contains("inspector-open"));
+$("inspectorClose").onclick = () => {
+  showInspector(false);
+  $("inspectorToggle").focus();
+};
+narrow.addEventListener("change", () => showInspector(false));
+$("undo").onclick = () => command("undo");
+$("redo").onclick = () => command("redo");
+$("export").onclick = () => {
+  const body = openDialog("导出课件");
+  for (const [url, label] of [
+    ["export", "同名 HTML · 离线放映与重新编辑"],
+    ["package", "课件包 ZIP · HTML 和逐页图片"],
+  ])
+    body.append(
+      button(
+        label,
+        () => {
+          const a = document.createElement("a");
+          a.href = "/api/" + url + "/" + docId;
+          a.download = "";
+          a.click();
+          $("dialog").close();
+        },
+        "deck-row",
+      ),
+    );
+};
+function closeShow() {
+  if (stopPlay) stopPlay();
+  stopPlay = null;
+  $("presentation").hidden = true;
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+}
+async function finishEdits() {
+  if (document.activeElement?.matches("input,textarea,select"))
+    document.activeElement.blur();
+  await Promise.resolve();
+  await writes;
+  return !failedWrites.has(docId);
+}
+async function saveCurrent() {
+  const ok = await finishEdits();
+  if (!ok) return toast("上一次修改未保存，请检查后重试");
+  try {
+    await api("/api/revision/" + docId);
+    $("saved").textContent = "● 已保存";
+    toast("已保存到课件库");
+  } catch (e) {
+    $("saved").textContent = "连接中断";
+    toast(e.message);
+  }
+}
+$("save").onclick = saveCurrent;
+$("open").onclick = async () => {
+  if (await finishEdits()) library().catch((e) => toast(e.message));
+  else toast("请先处理未保存的修改");
+};
+let workspaceOptions = {};
+function applyWorkspaceOptions(options) {
+  workspaceOptions = options;
+  $("workspace").classList.toggle("plain-board", !options.grid);
+  $("workspace").classList.toggle("compact-rail", options.compact);
+}
+$("settings").onclick = () => {
+  const body = openDialog("工作区设置");
+  for (const [key, name] of [
+    ["grid", "显示画布网格"],
+    ["compact", "紧凑缩略图"],
+  ]) {
+    const label = nodes("label", "", "option-row"),
+      box = nodes("input");
+    box.type = "checkbox";
+    box.checked = workspaceOptions[key];
+    box.onchange = async () => {
+      const options = [...body.querySelectorAll('input[type="checkbox"]')];
+      for (const input of options) input.disabled = true;
+      try {
+        applyWorkspaceOptions(
+          await api("/api/workspace-options", { [key]: box.checked }),
+        );
+      } catch (e) {
+        box.checked = workspaceOptions[key];
+        toast(e.message);
+      } finally {
+        for (const input of options) input.disabled = false;
+      }
+    };
+    label.append(box, document.createTextNode(name));
+    body.append(label);
+  }
+  body.append(button("连接 Agent 模型", configureAgent, "outline"));
+};
+const desktop =
+  new URLSearchParams(location.search).has("desktop") && window.chrome?.webview;
+
+function originalFilePaths(files) {
+  return new Promise((resolve,reject) => {
+    const id = uuid();
+    function finish(error, paths) {
+      clearTimeout(timer);
+      desktop.removeEventListener("message", receive);
+      if (error) reject(Error(error)); else resolve(paths);
+    }
+    function receive({data}) {
+      if (data?.type === "file-paths" && data.id === id) finish(data.error, data.paths);
+    }
+    const timer = setTimeout(() => finish("无法获取原文件路径，可粘贴文件的完整路径"), 10000);
+    desktop.addEventListener("message", receive);
+    try { desktop.postMessageWithAdditionalObjects("file-paths:"+id, files); }
+    catch { finish("请更新 WebView2 Runtime，或粘贴文件的完整路径"); }
+  });
+}
+async function addFeedbackFiles(files) {
+  const key = currentDraft;
+  if (!files.length || !key) return;
+  if (attachingFiles.has(key)) return toast("上一批文件正在处理，请稍后添加");
+  attachingFiles.add(key);
+  renderDock(true);
+  function append(paths) {
+    const text = key === currentDraft ? $("message").value : restoreDraft(key) || "";
+    const lines = new Set(text.split(/\r?\n/));
+    const added = [...new Set(paths)].filter(path => !lines.has(path));
+    if (!added.length) return;
+    const value = text + (text && !text.endsWith("\n") ? "\n" : "") + added.join("\n");
+    messageDraft.set(key,value);
+    if (key === currentDraft) $("message").value = value;
+  }
+  try {
+    if (desktop) append(await originalFilePaths(files));
+    else if (window.confirm("浏览器会在本机课件库保存这些文件的副本，并将副本路径添加到留言。要使用原文件路径，可取消并直接粘贴路径。\n\n保存本机副本？")) {
+      for (const file of files) {
+        const result = await api("/api/feedback-file",file,{headers:{"X-Filename":encodeURIComponent(file.name)}});
+        append([result.path]);
+      }
+    }
+  } catch (error) { toast(error.message); }
+  finally {
+    attachingFiles.delete(key);
+    if (S) renderDock(true);
+  }
+}
+$("addFeedbackFiles").onclick = () => $("feedbackFiles").click();
+$("feedbackFiles").onchange = e => {
+  const files = Array.from(e.target.files);
+  e.target.value = "";
+  addFeedbackFiles(files);
+};
+const composer = $("message").closest(".composer");
+$("addFeedbackFiles").onclick = () => $("feedbackFiles").click();
+$("feedbackFiles").onchange = e => {
+  const files = Array.from(e.target.files);
+  e.target.value = "";
+  addFeedbackFiles(files);
+};
+composer.addEventListener("dragover", e => {
+  if (!e.dataTransfer.types.includes("Files")) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "copy";
+  composer.classList.add("file-hover");
+});
+composer.addEventListener("dragleave", e => {
+  if (!composer.contains(e.relatedTarget)) composer.classList.remove("file-hover");
+});
+composer.addEventListener("drop", e => {
+  composer.classList.remove("file-hover");
+  if (!e.dataTransfer.types.includes("Files")) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const items = Array.from(e.dataTransfer.items);
+  if (items.some(item => item.webkitGetAsEntry?.()?.isDirectory)) return toast("请拖入文件");
+  addFeedbackFiles(Array.from(e.dataTransfer.files));
+});
+function playbackFeedback(id, n) {
+  focusCanvas(false);
+  pickPage(id);
+  step = n;
+  showInspector(false);
+  showDock("chat", true);
+}
+if (desktop) {
+  desktop.addEventListener("message", async ({ data }) => {
+    if (data === "flush") {
+      const saved = await finishEdits();
+      desktop.postMessage(saved === false ? "save-failed" : "saved");
+    } else if (
+      data?.type === "feedback" &&
+      docId === data.deck &&
+      S.deck.slides[data.slide]
+    ) {
+      playbackFeedback(data.slide, data.step);
+    }
+  });
+}
+async function present(fromStart = false) {
+  stopInlinePreview?.();
+  stopInlinePreview = null;
+  if (!(await finishEdits())) return toast("请先解决保存问题，再开始放映");
+  const id = fromStart ? S.deck.order[0] : pageId;
+  if (desktop) {
+    desktop.postMessage("present:" + docId + ":" + id);
+    return;
+  }
+  const wrap = $("presentation");
+  wrap.hidden = false;
+  stopPlay = Classpage.play(S.deck, source, $("stage"), $("controls"), {
+    page: S.deck.order.indexOf(id),
+    close: closeShow,
+    feedback: (id, n) => {
+      closeShow();
+      playbackFeedback(id, n);
+    },
+  });
+}
+$("present").onclick = () => present();
+document.addEventListener("keydown", (e) => {
+  if (!S || stopPlay || document.querySelector("dialog[open]") || e.isComposing) return;
+  const key = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && ["o", "s"].includes(key)) {
+    e.preventDefault();
+    $(key === "s" ? "save" : "open").click();
+    return;
+  }
+  if (e.key === "F5" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    e.preventDefault();
+    present(!e.shiftKey);
+    return;
+  }
+  if (
+    !S ||
+    stopPlay ||
+    $("dialog").open ||
+    ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)
+  )
+    return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+    e.preventDefault();
+    findText();
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+    e.preventDefault();
+    command(e.shiftKey ? "redo" : "undo");
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+    e.preventDefault();
+    command("redo");
+  } else if (e.key === "Delete") {
+    e.preventDefault();
+    if (inspector==="time" && $("panelbody").contains(document.activeElement)) {
+      const loc=stepLocation(), idx=selectedAnimation(loc);
+      if (idx>=0) commitSteps(loc,loc.steps.filter((_,n)=>n!==idx));
+    } else removeObjects();
+  } else if (
+    selected.length &&
+    ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)
+  ) {
+    e.preventDefault();
+    const k = ["ArrowLeft", "ArrowRight"].includes(e.key) ? "x" : "y",
+      v = ["ArrowLeft", "ArrowUp"].includes(e.key) ? -1 : 1;
+    edit(
+      selected.map((id) =>
+        set(ep(id, k), obj(id)[k] + v * (e.shiftKey ? 10 : 1)),
+      ),
+    );
+  }
+});
+async function start() {
+  await workspaceLogin();
+  const [agentStatus, options] = await Promise.all([api("/api/agent"), api("/api/workspace-options")]);
+  applyWorkspaceOptions(options);
+  workerModel = agentStatus.model;
+  workerDeck = agentStatus.deck;
+  const requested = new URLSearchParams(location.search).get("deck");
+  try {
+    await openDeck(requested);
+  } catch (error) {
+    const body = openDialog("无法打开课件");
+    body.append(nodes("p",error.message), button("返回主页", () => location.replace(workspaceURL()), "primary"));
+    return;
+  }
+  let polling = false;
+  setInterval(async () => {
+    if (!S || sending || drag || polling || (document.querySelector("dialog[open]") && !$("sessionSheet"))) return;
+    polling = true;
+    try {
+      const id=docId, marker=SessionDock.marker;
+      const r = await api("/api/revision/" + id + SessionDock.pollQuery());
+      if(id!==docId)return;
+      if(r.session && marker===SessionDock.marker)SessionDock.update(r.session,id);
+      if (r.revision > S.revision) {
+        await refresh();
+        if (!failedWrites.has(docId)) $("saved").textContent = "● 已同步";
+      }
+    } catch (e) {
+      $("saved").textContent = "连接中断";
+    } finally {
+      polling = false;
+    }
+  }, 800);
+}
+addEventListener("pageshow", e => {
+  if (e.persisted && S) refresh(false, true).catch(error => toast(error.message));
+});
+start().catch((e) => toast(e.message));

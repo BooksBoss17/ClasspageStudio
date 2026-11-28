@@ -1,0 +1,62 @@
+param(
+    [Parameter(Mandatory)][string]$BuildRoot,
+    [Parameter(Mandatory)][string]$Compiler,
+    [string]$CacheDirectory = (Join-Path $env:LOCALAPPDATA 'ClasspageBuildCache')
+)
+$ErrorActionPreference = 'Stop'
+$stage = [IO.Directory]::CreateDirectory([IO.Path]::GetFullPath($BuildRoot)).FullName
+$payload = Join-Path $stage 'payload'
+if (!(Test-Path -LiteralPath $payload)) {
+    & (Join-Path $PSScriptRoot '../build.ps1') -OutputDirectory $payload -CacheDirectory $CacheDirectory
+}
+foreach ($item in @(
+    @('net48.exe','https://go.microsoft.com/fwlink/?linkid=2085155'),
+    @('webview.exe','https://go.microsoft.com/fwlink/p/?LinkId=2124703')
+)) {
+    $installer = Join-Path $stage $item[0]
+    if (!(Test-Path -LiteralPath $installer)) {
+        Invoke-WebRequest -UseBasicParsing $item[1] -OutFile $installer
+    }
+    $signature = Get-AuthenticodeSignature -LiteralPath $installer
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '^CN=Microsoft Corporation,') {
+        throw "Invalid Microsoft signature: $installer"
+    }
+}
+$support = [IO.Directory]::CreateDirectory((Join-Path $payload 'setup')).FullName
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'agents.py'),(Join-Path $PSScriptRoot 'service.py') -Destination $support
+# PyYAML's pure-Python parser reads DSH YAML nodes without executing custom tags.
+@'
+from pathlib import Path
+import importlib.metadata as md
+import shutil, sys
+out = Path(sys.argv[1])
+dist = md.distribution("PyYAML")
+assert dist.version == "6.0.3", "Build dependency: PyYAML==6.0.3"
+for f in dist.files:
+    if str(f).startswith("yaml/") and str(f).endswith(".py"):
+        target = out / f
+        target.parent.mkdir(exist_ok=True, parents=True)
+        shutil.copyfile(dist.locate_file(f), target)
+    if str(f).endswith("licenses/LICENSE"):
+        shutil.copyfile(dist.locate_file(f), out / "PyYAML-LICENSE.txt")
+'@ | python -B -X utf8 - $support
+if ($LASTEXITCODE -ne 0) {throw 'YAML parser staging failed'}
+$project = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+foreach ($name in 'LICENSE','NOTICE','THIRD_PARTY_NOTICES.md') {
+    $shipped = Join-Path $payload $name
+    if (!(Test-Path -LiteralPath $shipped -PathType Leaf)) { throw "Missing distribution notice: $name" }
+    if ((Get-FileHash -LiteralPath $shipped).Hash -ne (Get-FileHash -LiteralPath (Join-Path $project $name)).Hash) {
+        throw "Distribution notice does not match source: $name"
+    }
+}
+$entries = foreach ($file in Get-ChildItem -LiteralPath $payload -Recurse -File) {
+    $relative = $file.FullName.Substring($payload.Length + 1)
+    if ($relative -match '["'']') {throw "Unsupported payload file name: $relative"}
+    $directory = Split-Path $relative -Parent
+    $dest = if ($directory) { '{app}\' + $directory } else { '{app}' }
+    $digest = (Get-FileHash -LiteralPath $file.FullName).Hash
+    'Source: "' + $file.FullName + '"; DestDir: "' + $dest + '"; Flags: ignoreversion; Check: NeedsFile(''' + $relative + ''',''' + $digest + ''')'
+}
+[IO.File]::WriteAllLines((Join-Path $stage 'files.iss'), [string[]]$entries, [Text.UTF8Encoding]::new($true))
+& $Compiler /Qp "/DBuildRoot=$stage" (Join-Path $PSScriptRoot 'studio.iss')
+if ($LASTEXITCODE -ne 0) {throw 'Inno Setup compilation failed'}

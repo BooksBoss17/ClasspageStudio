@@ -1,0 +1,47 @@
+# classpage/1
+
+HTML 以 application/json 脚本 classpage-data 保存 deck 和 assets。标题、原始文本、演讲备注和主序列在此处可直接提取。编辑器只解析该数据，导入现有 HTML 时不会运行其中的脚本。已发布的静态课件可通过对应图片目录迁移。
+
+## 页面与对象
+
+文稿用 width、height 表示同一个逻辑画布上的单位。slides 是稳定页 ID 到页面的映射；order 表示页序。每页同样具有 elements 映射和 order，数组从底层到顶层。reference 是 WPS 全页 PNG 的 SHA256，backdrop 是独立背景。对象的 x、y、w、h 为编辑画布中的包围框，rotation 为顺时针角度。对象可以包含 asset、poster、Unicode 文本、字号及样式。导入对象的 original 记录初始样式，用于判断是否沿用原生外观。资源通过内容哈希去重。表格的换行分行，Tab 分列；图表使用名称与数值两列。
+
+steps 数组元素包含 target、effect、trigger、duration 和 delay。click 开启新的点击组，with 与前一个效果同起点，after 跟随前一个效果终点，再叠加 delay。首个点击之前的自动效果属于第 0 步。进入效果的对象在首次进入前隐藏。transition 与 transitionDuration 属于页面。播放、编辑和代理快照复用同一绘制模块。
+
+## 原子编辑
+
+读取当前 revision 后发送命令。request 是单次操作的唯一标识，重试同一命令时沿用。例：
+
+```json
+{
+  "id": "课件ID",
+  "command": {
+    "op": "edit",
+    "base": 12,
+    "request": "一次性请求ID",
+    "actor": "agent",
+    "edits": [
+      {"path":["slides","p11","elements","s11-23","x"],"value":412},
+      {"path":["slides","p11","transition"],"value":"fade"}
+    ],
+    "feedbackId":"待处理意见ID",
+    "reply":"已移动箭头并设置页面淡入。"
+  }
+}
+```
+
+路径按 ID 定位；数组整体替换。添加元素时一并更新层序；删除元素时一并移除动画引用。服务端对整组操作做文档及资源校验。基础版本落后时，若命令涉及的属性仍与该版本一致，可以合并；冲突则整组退回。回复与编辑在同一事务中提交。撤销重做按课件编辑历史恢复状态，反馈记录长期保存。不同使用者在同一受信任本机工作区进行协作。
+
+## 动画与互动组件
+
+用 `studio_catalog` 查询新课件可选的教学效果 ID，编辑器与 Agent 共用这份清单。导入的既有效果 ID、轨迹、触发与计时继续按原记录回放。单文件 HTML 的播放目录仅随文稿收录实际使用的效果与切换。参数 `section` 支持 `effects`、`transitions`、`templates`。查询模板时增加 `name` 可取得源码、默认参数、封面资源 ID 和动作名称。在当前工作区创建对象时，补齐位置、宽高及通用样式字段，并将对象 ID 加入页面的 `order`。参数或源码修改沿用 `studio_edit` 的版本与字段冲突检查。
+
+互动对象的 `type` 为 `component`，`html` 为自包含 HTML 字符串。可使用 SVG、Canvas、WebGL 和内嵌 JavaScript。`parameters` 保存数字、布尔值或文本，`actions` 保存组件实现的动作名。编辑态可选用 `poster` 指向本工作区已有图片素材。放映实例使用独立来源的沙箱 iframe，初始参数位于 `window.studioParams`。组件通过监听 `message` 处理 `event.source === parent`、`event.data.type === "studio-action"` 的消息，动作名在 `event.data.action`。同页前进保留实例，回退重建实例并重放此前的控制动作，离页释放实例。播放和快照时会运行组件代码，适合老师及协作 Agent 自建的自包含小程序。
+
+时间线动作举例：
+
+```json
+{"target":"lab","effect":"component","trigger":"click","action":"play","duration":0,"delay":0}
+```
+
+自定义路径以 `effect: "custom-path"` 和 `path: "M 0 0 C .1 -.2 .2 -.2 .3 0"` 表达，坐标按页面宽、高取比例。支持相对或绝对的 M、L、C、Q、Z 命令。可为具名路径指定独立的轨迹。文本入场和退场可设 `unit` 为 `object`、`paragraph`、`word` 或 `char`。位图文字逐词重排仅能使用对象文字和统一字体。媒体操作的书签秒数保存在 `bookmark`。跨页可为对应元素指定相同且唯一的 `morphKey`，帮助对象平滑切换。

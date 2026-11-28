@@ -1,0 +1,250 @@
+import base64
+import hashlib
+import json
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from deck import Conflict, uid
+from example import example
+from agent_worker import process_one
+from portable import offline, read_html, filename
+from store import Store
+
+
+class StoreTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.db = Store(Path(self.tmp.name) / "deck.db")
+        self.key = self.db.create(example())
+
+    def cmd(self, op="edit", base=0, **fields):
+        return dict(op=op, base=base, request=uid(), actor="test", **fields)
+
+    def put(self, cmd):
+        return self.db.transact(self.key, cmd)
+
+    def test_recent_documents_only_count_editor_opens(self):
+        other = self.db.create(example())
+        self.db.state(self.key)
+        self.db.cover(other)
+        self.assertTrue(all(item["opened_ms"] is None for item in self.db.home_items()))
+        for key in [self.key, other, self.key]:
+            self.db.state(key, opened=True)
+        fresh = Store(self.db.path)
+        self.assertEqual([item["id"] for item in fresh.home_items()], [self.key, other])
+        self.assertEqual(fresh.state(self.key)["revision"], 0)
+        with self.assertRaises(ValueError):
+            fresh.state("missing", opened=True)
+        self.assertEqual(len(fresh.home_items()), 2)
+
+    def test_opening_same_file_reuses_edited_copy_across_connections(self):
+        html = offline(self.db, self.key)
+        def open_copy(_):
+            return read_html(Store(self.db.path), html, "lesson.html", reopen=True)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, second = pool.map(open_copy, range(2))
+        self.assertEqual(first, second)
+        self.db.transact(first, self.cmd("edit", edits=[dict(path=["title"], value="修改后")]))
+        self.assertEqual(self.db.state(open_copy(0))["deck"]["title"], "修改后")
+        self.assertNotEqual(read_html(self.db, html, "lesson.html"), first)
+
+    def test_workspace_options_are_shared_and_independent_of_deck_history(self):
+        other = Store(self.db.path)
+        self.assertEqual(other.workspace_options(), {"grid": True, "compact": False})
+        self.db.workspace_options({"compact": True})
+        self.assertEqual(other.workspace_options({"grid": False}), {"grid": False, "compact": True})
+        with self.assertRaises(ValueError):
+            self.db.workspace_options({"grid": True, "compact": 1})
+        self.assertFalse(self.db.workspace_options()["grid"])
+        self.assertEqual(self.db.state(self.key)["revision"], 0)
+
+    def test_concurrent_merge_and_conflict(self):
+        def edit(field, value):
+            return self.put(
+                self.cmd(
+                    edits=[
+                        dict(
+                            path=["slides", "p1", "elements", "title", field],
+                            value=value,
+                        )
+                    ]
+                )
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            jobs = [pool.submit(edit, "x", 100), pool.submit(edit, "color", "#056622")]
+            self.assertEqual({j.result()["revision"] for j in jobs}, {1, 2})
+        with self.assertRaises(Conflict):
+            edit("x", 200)
+        state = self.db.state(self.key)["deck"]["slides"]["p1"]["elements"]["title"]
+        self.assertEqual((state["x"], state["color"]), (100, "#056622"))
+
+    def test_atomic_request_and_history(self):
+        first = self.cmd(edits=[dict(path=["title"], value="new name")])
+        self.assertEqual(self.put(first), self.put(first))
+        with self.assertRaises(ValueError):
+            self.put({**first, "actor": "other"})
+        with self.assertRaises(ValueError):
+            self.put(
+                self.cmd(
+                    base=1,
+                    edits=[
+                        dict(path=["title"], value="discard"),
+                        dict(path=["order"], value=[]),
+                    ],
+                )
+            )
+        self.assertEqual(self.db.state(self.key)["revision"], 1)
+        self.put(self.cmd("undo", 1))
+        self.assertEqual(self.db.state(self.key)["deck"]["title"], "光与折射")
+        self.put(self.cmd("redo", 2))
+        self.assertEqual(
+            Store(self.db.path).state(self.key)["deck"]["title"], "new name"
+        )
+
+    def test_deletion_keeps_animation_targets_valid(self):
+        path = ["slides", "p1"]
+        target = "incoming"
+        self.put(
+            self.cmd(
+                edits=[
+                    dict(
+                        path=path + ["steps"],
+                        value=[
+                            dict(
+                                target=target,
+                                effect="fade",
+                                trigger="click",
+                                duration=1,
+                                delay=0,
+                            )
+                        ],
+                    )
+                ]
+            )
+        )
+        page = self.db.state(self.key)["deck"]["slides"]["p1"]
+        with self.assertRaises(ValueError):
+            self.put(
+                self.cmd(
+                    base=1,
+                    edits=[
+                        dict(path=path + ["elements", target], remove=True),
+                        dict(
+                            path=path + ["order"],
+                            value=[k for k in page["order"] if k != target],
+                        ),
+                    ],
+                )
+            )
+
+    def test_export_escape_and_reopen(self):
+        text = "</script><strong>& 中文"
+        self.put(self.cmd(edits=[dict(path=["slides", "p1", "notes"], value=text)]))
+        html = offline(self.db, self.key)
+        self.assertNotIn(text, html)
+        new = read_html(self.db, html, "lesson.html")
+        self.assertEqual(self.db.state(new)["deck"], self.db.state(self.key)["deck"])
+        self.assertEqual(filename("a/b:课件"), "a_b_课件.html")
+
+    def test_real_worker_transport_transaction(self):
+        fid = self.put(
+            self.cmd(
+                "comment",
+                context=dict(slide="p1", selection=["title"], step=1),
+                message="改标题颜色",
+            )
+        )["feedbackId"]
+        edit = dict(
+            path=["slides", "p1", "elements", "title", "color"], value="#aabbcc"
+        )
+
+        class Provider(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_POST(me):
+                payload = json.loads(me.rfile.read(int(me.headers["Content-Length"])))
+                self.assertEqual(payload["model"], "test-model")
+                data = json.loads(payload["messages"][1]["content"])
+                self.assertEqual(data["context"]["selection"], ["title"])
+                answer = json.dumps(dict(edits=[edit], reply="已修改标题颜色"))
+                body = json.dumps(
+                    dict(choices=[dict(message=dict(content=answer))])
+                ).encode()
+                me.send_response(200)
+                me.end_headers()
+                me.wfile.write(body)
+
+        srv = HTTPServer(("127.0.0.1", 0), Provider)
+        t = threading.Thread(target=srv.handle_request, daemon=True)
+        t.start()
+        try:
+            process_one(
+                self.db,
+                self.key,
+                self.db.state(self.key)["feedback"][0],
+                "http://127.0.0.1:" + str(srv.server_port) + "/v1",
+                "test-model",
+                None,
+            )
+        finally:
+            t.join(3)
+            srv.server_close()
+        state = self.db.state(self.key)
+        self.assertEqual(state["feedback"][0]["state"], "resolved")
+        self.assertEqual(
+            state["deck"]["slides"]["p1"]["elements"]["title"]["color"], "#aabbcc"
+        )
+        with self.assertRaises(Conflict):
+            self.put(self.cmd("reply", base=2, feedbackId=fid, reply="duplicate"))
+
+    def test_failed_feedback_stays_recoverable(self):
+        fid = self.put(
+            self.cmd(
+                "comment",
+                context=dict(slide="p1", selection=[], step=0),
+                message="请调整",
+            )
+        )["feedbackId"]
+        self.put(self.cmd("retry_note", 1, feedbackId=fid, reply="连接中断，稍后重试"))
+        self.assertEqual(self.db.state(self.key)["feedback"][0]["state"], "pending")
+        self.put(self.cmd("clarify", 2, feedbackId=fid, reply="需要调整哪个对象？"))
+        self.assertEqual(self.db.state(self.key)["feedback"][0]["state"], "needs_input")
+
+    def test_legacy_and_asset_validation(self):
+        with self.assertRaises(ValueError):
+            read_html(self.db, "<h1>x</h1>", "x.html")
+        import struct
+
+        data = b"\x89PNG\r\n\x1a\n" + b"0" * 8 + struct.pack(">II", 1600, 900)
+        legacy = read_html(
+            self.db,
+            "<article><h2>物理</h2><pre>v=gt</pre></article>",
+            "课件.html",
+            {"001.png": data},
+        )
+        doc = self.db.state(legacy)["deck"]
+        self.assertEqual(doc["height"], 540)
+        self.assertEqual(doc["slides"]["p1"]["notes"], "v=gt")
+        key = doc["slides"]["p1"]["reference"]
+        with self.assertRaises(ValueError):
+            read_html(
+                self.db,
+                offline(self.db, legacy).replace(
+                    base64.b64encode(data).decode(), "YQ=="
+                ),
+                "new.html",
+            )
+        self.assertEqual(key, hashlib.sha256(data).hexdigest())
+
+
+if __name__ == "__main__":
+    unittest.main()

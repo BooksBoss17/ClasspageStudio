@@ -1,0 +1,31 @@
+"""Check the installed notices and the standalone Classpage Studio MCP."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+root=Path(sys.argv[1]).resolve(strict=True)
+for name in ("LICENSE","NOTICE","THIRD_PARTY_NOTICES.md"):
+    source=Path(__file__).resolve().parents[1]/name
+    assert (root/name).read_bytes()==source.read_bytes(),name
+for name in ("ClasspageStudio.exe","ClasspagePlayer.exe","runtime/LICENSE.txt",
+             "WebView2-LICENSE.txt","WebView2-NOTICE.txt","setup/PyYAML-LICENSE.txt"):
+    assert (root/name).is_file(),name
+with tempfile.TemporaryDirectory(prefix="studio-installed-smoke-") as folder:
+    env=dict(os.environ,CLASSPAGE_STUDIO_HOME=folder)
+    command=[root/"runtime/python.exe","-B","-X","utf8",root/"setup/service.py"]
+    requests=[
+        dict(jsonrpc="2.0",id=1,method="initialize",params={"protocolVersion":"2025-06-18"}),
+        dict(jsonrpc="2.0",id=2,method="tools/list",params={}),
+        dict(jsonrpc="2.0",id=3,method="tools/call",params={
+            "name":"studio_create","arguments":{"title":"Install test"}}),
+    ]
+    data="\n".join(json.dumps(request) for request in requests)+"\n"
+    process=subprocess.run(command,input=data,encoding="utf8",capture_output=True,env=env,check=True,timeout=30)
+    replies={reply["id"]:reply["result"] for reply in map(json.loads,process.stdout.splitlines())}
+    assert len({tool["name"] for tool in replies[2]["tools"]})==14
+    assert not replies[3].get("isError")
+    assert json.loads(replies[3]["content"][0]["text"])["id"]
+print("Installed license notices, 14 studio tools and isolated create verified.")

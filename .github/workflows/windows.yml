@@ -1,0 +1,54 @@
+name: Windows build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-and-install:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Test source
+        run: python -B -X utf8 -m unittest discover -s tests -v
+      - name: Verify and install Inno Setup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.3.exe'
+          curl.exe -fSL --retry 3 -o $exe https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-FileHash -LiteralPath $exe).Hash -ne '9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732') { throw 'Inno Setup checksum mismatch' }
+          $signature = Get-AuthenticodeSignature -LiteralPath $exe
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Pyrsys') { throw 'Inno Setup signer mismatch' }
+          $dir = Join-Path $env:RUNNER_TEMP 'inno'
+          $setup = Start-Process -FilePath $exe -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER','/NOICONS',('/DIR="' + $dir + '"')) -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { exit $setup.ExitCode }
+          if (!(Test-Path -LiteralPath "$dir/ISCC.exe")) { throw 'Inno Setup compiler missing' }
+          "STUDIO_ISCC=$dir\ISCC.exe" >> $env:GITHUB_ENV
+      - name: Build installer with notices
+        shell: pwsh
+        run: |
+          python -m pip install PyYAML==6.0.3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./desktop/setup/build.ps1 -BuildRoot "$env:RUNNER_TEMP/StudioBuild" -Compiler $env:STUDIO_ISCC -CacheDirectory "$env:RUNNER_TEMP/StudioCache"
+      - name: Install and verify standalone MCP
+        shell: pwsh
+        run: |
+          $log = "$env:RUNNER_TEMP/studio-install.log"
+          $target = "$env:RUNNER_TEMP/StudioInstalled"
+          $setup = Start-Process -FilePath "$env:RUNNER_TEMP/StudioBuild/ClasspageStudio-Setup-x64.exe" -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS','/TASKS=""',('/DIR="' + $target + '"'),('/LOG="' + $log + '"')) -Wait -PassThru
+          Get-Content -LiteralPath $log -Tail 25
+          if ($setup.ExitCode -ne 0) { exit $setup.ExitCode }
+          python -B -X utf8 tests/installed_smoke.py $target
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClasspageStudio-Windows-x64
+          path: ${{ runner.temp }}/StudioBuild/ClasspageStudio-Setup-x64.exe
+          if-no-files-found: error

@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>课页 Studio</title>
+    <link rel="icon" type="image/png" href="/studio-mark.png" />
+    <link rel="stylesheet" href="/player.css" />
+    <link rel="stylesheet" href="/editor.css" />
+  </head>
+  <body>
+    <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <symbol id="i-open" viewBox="0 0 24 24">
+          <path d="M3 17V5h6l2 2h9v3 M2 18l3-8h17l-4 9H3z" />
+        </symbol>
+        <symbol id="i-save" viewBox="0 0 24 24">
+          <path d="M4 3h13l3 3v14H4z M8 3v6h8V3 M8 20v-7h8v7" />
+        </symbol>
+        <symbol id="i-undo" viewBox="0 0 24 24">
+          <path d="M8 5 3 10l5 5 M4 10h9a6 6 0 0 1 6 6" />
+        </symbol>
+        <symbol id="i-redo" viewBox="0 0 24 24">
+          <path d="m16 5 5 5-5 5 M20 10h-9a6 6 0 0 0-6 6" />
+        </symbol>
+        <symbol id="i-settings" viewBox="0 0 24 24">
+          <path
+            d="M3 6h7m4 0h7M3 12h12m4 0h2M3 18h3m4 0h11 M10 3v6m5 0v6m-9 0v6"
+          />
+        </symbol>
+        <symbol id="i-export" viewBox="0 0 24 24">
+          <path d="M5 11v9h14v-9 M12 15V3m-4 4 4-4 4 4" />
+        </symbol>
+        <symbol id="i-play" viewBox="0 0 24 24">
+          <path d="m7 4 13 8-13 8z" />
+        </symbol>
+        <symbol id="i-panel" viewBox="0 0 24 24">
+          <path d="M3 4h18v16H3z M15 4v16" />
+        </symbol>
+        <symbol id="i-chat" viewBox="0 0 24 24">
+          <path d="M3 4h18v12H9l-5 4v-4H3z M7 8h10m-10 4h6" />
+        </symbol>
+        <symbol id="i-notes" viewBox="0 0 24 24">
+          <path d="M5 3h14v18H5z M8 8h8m-8 4h8m-8 4h5" />
+        </symbol>
+        <symbol id="i-layers" viewBox="0 0 24 24">
+          <path d="m3 8 9-5 9 5-9 5z M3 12l9 5 9-5 M3 16l9 5 9-5" />
+        </symbol>
+        <symbol id="i-design" viewBox="0 0 24 24">
+          <path d="M3 4h18v16H3z M3 9h18m-11 0v11" />
+        </symbol>
+        <symbol id="i-motion" viewBox="0 0 24 24">
+          <path d="M4 7h8m-10 5h6m-4 5h5 M13 6l8 6-8 6z" />
+        </symbol>
+        <symbol id="i-up" viewBox="0 0 24 24">
+          <path d="m6 14 6-6 6 6" />
+        </symbol>
+        <symbol id="i-down" viewBox="0 0 24 24">
+          <path d="m6 10 6 6 6-6" />
+        </symbol>
+        <symbol id="i-send" viewBox="0 0 24 24">
+          <path d="M3 11 21 3l-6 18-4-7z M11 14 21 3" />
+        </symbol>
+      </defs>
+    </svg>
+    <header class="appbar">
+      <a class="brand" href="/" id="library" aria-label="返回主页" title="返回主页"
+        ><img class="mark" src="/studio-mark.png" alt="" /><span
+          >课页 <small>Studio</small></span
+        ></a
+      >
+      <div class="quick-group" aria-label="文件与编辑">
+        <button
+          id="open"
+          class="quick"
+          aria-label="打开"
+          title="打开课件库或导入文件（Ctrl+O）"
+        >
+          <svg class="ui-icon" aria-hidden="true">
+            <use href="#i-open"></use></svg
+          ><span>打开</span></button
+        ><button
+          id="save"
+          class="quick"
+          aria-label="保存"
+          title="保存到课件库（Ctrl+S）"
+        >
+          <svg class="ui-icon" aria-hidden="true">
+            <use href="#i-save"></use></svg
+          ><span>保存</span></button
+        ><button
+          id="undo"
+          class="quick icon-only"
+          aria-label="撤销"
+          title="撤销（Ctrl+Z）"
+        >
+          <svg class="ui-icon" aria-hidden="true">
+            <use href="#i-undo"></use></svg
+          ><span>撤销</span></button
+        ><button
+          id="redo"
+          class="quick icon-only"
+          aria-label="重做"
+          title="重做（Ctrl+Y）"
+        >
+          <svg class="ui-icon" aria-hidden="true">
+            <use href="#i-redo"></use></svg
+          ><span>重做</span>
+        </button>
+      </div>
+      <div class="document-info">
+        <button id="docname" class="docname">课件库</button
+        ><span id="saved" class="saved" role="status"></span>
+      </div>
+      <div class="quick-group end">
+        <button id="settings" class="quick" aria-label="设置" title="设置">
+          <svg class="ui-icon" aria-hidden="true">
+            <use href="#i-settings"></use></svg
+          ><span>设置</span></button
+        ><button
+          id="export"
+          class="quick"
+          aria-label="导出"
+          title="导出 HTML 或课件包"
+        >
+          <svg class="ui-icon" aria-hidden="true">
+            <use href="#i-export"></use></svg
+          ><span>导出</span></button
+        ><button
+          id="present"
+          class="quick primary"
+          aria-label="放映"
+          title="从当前页放映（Shift+F5）"
+        >
+          <svg class="ui-icon" aria-hidden="true">
+            <use href="#i-play"></use></svg
+          ><span>放映</span>
+        </button>
+      </div>
+    </header>
+    <div id="workspace">
+      <aside class="rail" aria-label="幻灯片导航">
+        <div class="rail-head">
+          <b>幻灯片</b>
+          <div class="grow"></div>
+          <button id="search" title="搜索课件" aria-label="搜索课件">⌕</button
+          ><button id="addpage" title="添加幻灯片" aria-label="添加幻灯片">
+            ＋
+          </button>
+        </div>
+        <div id="thumbs"></div>
+        <footer>
+          <button id="pageup" title="上移当前页">↑</button
+          ><button id="pagedown" title="下移当前页">↓</button
+          ><button id="duppage">复制页</button
+          ><button id="delpage">删页</button>
+        </footer>
+      </aside>
+      <section class="desk">
+        <div class="tools" aria-label="画布工具">
+          <button
+            id="selectTool"
+            title="选择与拖动（Alt 暂停吸附）"
+            aria-pressed="true"
+            class="chosen"
+          >
+            <svg
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+              aria-hidden="true"
+            >
+              <path d="m4 3 13 9-7 1-3 6z" /></svg
+            ><span>选择</span></button
+          ><button id="regionTool" aria-pressed="false" title="圈选区域反馈">
+            <svg
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+              aria-hidden="true"
+            >
+              <path d="M4 8V4h4m4 0h4v4m0 4v4h-4m-4 0H4v-4" /></svg
+            ><span>圈选</span></button
+          ><i></i
+          ><button id="textTool" aria-label="文本" title="插入文本框">
+            <svg
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+              aria-hidden="true"
+            >
+              <path d="M3 5V3h14v2M10 3v14m-3 0h6" /></svg
+            ><span>文本</span></button
+          ><button
+            id="shapeTool"
+            aria-label="插入"
+            title="插入形状、公式或互动演示"
+          >
+            <svg
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+              aria-hidden="true"
+            >
+              <path d="m10 2 8 8-8 8-8-8z" /></svg
+            ><span>插入</span></button
+          ><button
+            id="mediaTool"
+            aria-label="素材"
+            title="插入图片、音频或视频"
+          >
+            <svg
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+              aria-hidden="true"
+            >
+              <path d="M2 4h16v12H2z M3 14l5-5 3 3 2-2 4 4" /></svg
+            ><span>素材</span>
+          </button>
+          <div class="grow"></div>
+          <button
+            id="inspectorToggle"
+            aria-expanded="false"
+            aria-controls="inspector"
+            title="编辑工具"
+          >
+            <svg class="ui-icon" aria-hidden="true">
+              <use href="#i-panel"></use></svg
+            ><span>编辑工具</span>
+          </button>
+          <button id="compare">
+            <svg
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+              aria-hidden="true"
+            >
+              <path d="M2 4h16v12H2z M10 4v12 M4 13l3-3 2 2" /></svg
+            ><span>原图</span></button
+          ><button
+            id="focusCanvas"
+            aria-label="专注画布"
+            title="专注画布"
+            aria-pressed="false"
+          >
+            <svg
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+              aria-hidden="true"
+            >
+              <path d="M3 8V3h5m4 0h5v5m0 4v5h-5m-4 0H3v-5" />
+            </svg>
+          </button>
+        </div>
+        <div class="board">
+          <div class="canvas-label">
+            <span id="pagepos"></span><span id="pagelabel"></span>
+          </div>
+          <div id="holder"><div id="canvas"></div></div>
+        </div>
+        <section id="dock" class="lower" aria-label="协作与备注">
+          <div
+            id="dockGrip"
+            tabindex="0"
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="调整下方面板高度"
+            aria-controls="dock"
+            title="拖动调整高度，双击恢复自动高度"
+          ></div>
+          <div class="dock-head">
+            <div class="tabs" aria-label="画布下方工具">
+              <button id="agentTab" aria-controls="conversation">
+                <svg class="ui-icon" aria-hidden="true">
+                  <use href="#i-chat"></use></svg
+                >协作对话 <span id="pending"></span>
+              </button>
+              <button id="notesTab" aria-controls="notesPane">
+                <svg class="ui-icon" aria-hidden="true">
+                  <use href="#i-notes"></use></svg
+                >演讲备注
+              </button>
+            </div>
+            <button
+              id="dockToggle"
+              aria-label="收起下方面板"
+              title="收起下方面板"
+              aria-expanded="true"
+            >
+              <svg class="ui-icon" aria-hidden="true">
+                <use href="#i-down"></use>
+              </svg>
+            </button>
+          </div>
+          <div id="conversation">
+            <div class="composer">
+              <span id="feedbackContext" class="minor"></span>
+              <textarea
+                id="message"
+                rows="2"
+                aria-label="反馈给 Agent"
+                placeholder="输入修改要求，或将文件拖到这里"
+              ></textarea>
+              <div class="composer-actions">
+                <input id="feedbackFiles" type="file" multiple hidden />
+                <button id="addFeedbackFiles" type="button" title="添加文件路径" aria-label="添加文件路径">＋ 文件</button>
+                <button id="pairSession" class="connection" type="button">绑定已有会话</button>
+                <button id="connectAgent" class="connection">
+                  连接 Agent 模型
+                </button>
+                <button
+                  id="sendFeedback"
+                  class="primary"
+                  title="发送反馈（Ctrl+Enter）"
+                >
+                  <svg class="ui-icon" aria-hidden="true">
+                    <use href="#i-send"></use></svg
+                  >发送反馈
+                </button>
+              </div>
+            </div>
+            <div class="history">
+              <h3>处理记录</h3>
+              <div id="feedbackLog" role="log" aria-live="polite"></div>
+            </div>
+          </div>
+          <div id="notesPane" hidden></div>
+        </section>
+        <div class="status">
+          <span id="dimensions"></span><span id="selectionStatus"></span
+          ><span id="zoom"></span>
+        </div>
+      </section>
+      <aside id="inspector" class="panel" aria-label="编辑工具">
+        <div class="panel-tabs" aria-label="对象与页面工具">
+          <button data-inspector="design" id="propertiesTab">
+            <svg class="ui-icon" aria-hidden="true">
+              <use href="#i-design"></use></svg
+            >设计
+          </button>
+          <button data-inspector="layers">
+            <svg class="ui-icon" aria-hidden="true">
+              <use href="#i-layers"></use></svg
+            >图层
+          </button>
+          <button data-inspector="time">
+            <svg class="ui-icon" aria-hidden="true">
+              <use href="#i-motion"></use></svg
+            >动画
+          </button>
+          <button id="inspectorClose" aria-label="关闭编辑工具">×</button>
+        </div>
+        <div id="panelbody"></div>
+      </aside>
+    </div>
+    <div id="toast" role="status" hidden></div>
+    <dialog id="dialog">
+      <div class="dialog-head">
+        <h2 id="dtitle"></h2>
+        <button id="dismiss" aria-label="关闭">×</button>
+      </div>
+      <div id="dialogbody"></div>
+    </dialog>
+    <div id="presentation" hidden>
+      <div id="stage"></div>
+      <nav id="controls"></nav>
+    </div>
+    <input id="file" type="file" accept=".ppt,.pptx,.html" hidden /><input
+      id="asset"
+      type="file"
+      accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,audio/mpeg,audio/wav,audio/ogg"
+      hidden
+    /><input id="oldfolder" type="file" webkitdirectory hidden />
+    <script src="/player.js"></script>
+    <script src="/effect-icons.js"></script>
+    <script src="/effect-gallery.js"></script>
+    <script src="/workspace.js"></script>
+    <script src="/session-dock.js"></script>
+    <script src="/editor.js"></script>
+  </body>
+</html>

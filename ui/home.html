@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>主页 · 课页 Studio</title>
+    <link rel="icon" href="/studio-mark.png" type="image/png" />
+    <link rel="stylesheet" href="/player.css" />
+    <link rel="stylesheet" href="/home.css" />
+  </head>
+  <body>
+    <svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <symbol id="plus" viewBox="0 0 24 24">
+          <path d="M12 5v14M5 12h14" />
+        </symbol>
+        <symbol id="folder" viewBox="0 0 24 24">
+          <path d="M3 17V5h6l2 2h9v3M2 18l3-8h17l-4 9H3z" />
+        </symbol>
+        <symbol id="clock" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="8.5" />
+          <path d="M12 7v5l4 2" />
+        </symbol>
+        <symbol id="shelves" viewBox="0 0 24 24">
+          <path d="M4 4h4v15H4zm7 2h3v13h-3zm5 0 3-1 3 13-3 1z" />
+        </symbol>
+        <symbol id="search" viewBox="0 0 24 24">
+          <circle cx="10" cy="10" r="6" />
+          <path d="m15 15 5 5" />
+        </symbol>
+        <symbol id="grid" viewBox="0 0 24 24">
+          <path d="M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z" />
+        </symbol>
+        <symbol id="list" viewBox="0 0 24 24">
+          <path d="M4 5h3v3H4zm6 1h10M4 11h3v3H4zm6 1h10M4 17h3v3H4zm6 1h10" />
+        </symbol>
+        <symbol id="storage" viewBox="0 0 24 24">
+          <path d="M5 5h14l3 10v4H2v-4zm-2 10h18m-5 2h2" />
+        </symbol>
+      </defs>
+    </svg>
+    <aside class="sidebar" aria-label="工作台">
+      <div class="brand">
+        <img src="/studio-mark.png" alt="" /><span>课页 <em>Studio</em></span>
+      </div>
+      <div class="file-actions">
+        <button class="new" id="newDeck">
+          <svg aria-hidden="true"><use href="#plus" /></svg>新建课件
+        </button>
+        <button id="openFile" title="打开 PPT、PPTX 或课页 HTML（Ctrl+O）">
+          <svg aria-hidden="true"><use href="#folder" /></svg>打开文件
+        </button>
+      </div>
+      <nav aria-label="课件导航">
+        <button id="recent" aria-current="page">
+          <svg aria-hidden="true"><use href="#clock" /></svg>最近打开
+        </button>
+        <button id="all">
+          <svg aria-hidden="true"><use href="#shelves" /></svg>全部课件
+        </button>
+      </nav>
+      <footer>
+        <svg aria-hidden="true"><use href="#storage" /></svg>本机课件库
+      </footer>
+    </aside>
+    <main>
+      <header>
+        <h1 id="heading">最近打开</h1>
+        <span id="count"></span>
+      </header>
+      <div class="toolbar">
+        <label class="search"
+          ><svg aria-hidden="true"><use href="#search" /></svg
+          ><input
+            id="query"
+            type="search"
+            aria-label="搜索课件"
+            placeholder="按课件名称搜索"
+        /></label>
+        <div class="view" aria-label="显示方式">
+          <button
+            aria-label="卡片视图"
+            title="卡片视图"
+            id="gridView"
+            aria-pressed="true"
+          >
+            <svg aria-hidden="true"><use href="#grid" /></svg>
+          </button>
+          <button
+            aria-label="列表视图"
+            title="列表视图"
+            id="listView"
+            aria-pressed="false"
+          >
+            <svg aria-hidden="true"><use href="#list" /></svg>
+          </button>
+        </div>
+      </div>
+      <div id="notice" role="status"></div>
+      <div id="items"></div>
+      <div id="empty" hidden>
+        <svg aria-hidden="true" viewBox="0 0 80 68" fill="none">
+          <path d="m15 18 44-8 6 36-44 8z" fill="#c8dcd2" />
+          <rect
+            x="13"
+            y="22"
+            width="53"
+            height="35"
+            rx="4"
+            fill="#fffdf7"
+            stroke="#679382"
+            stroke-width="2"
+          />
+          <path d="m29 38 9 3V30l13 9-13 9-9-4z" fill="#237460" />
+        </svg>
+        <h2></h2>
+        <p></p>
+        <button id="browseAll">浏览全部课件</button>
+      </div>
+    </main>
+    <dialog id="create">
+      <form method="dialog" id="createForm">
+        <h2>新建课件</h2>
+        <label
+          >课件名称<input
+            id="newName"
+            required
+            maxlength="160"
+            autocomplete="off"
+        /></label>
+        <div class="dialog-actions">
+          <button type="button" id="cancelNew">取消</button
+          ><button class="confirm" type="submit">创建</button>
+        </div>
+      </form>
+    </dialog>
+    <input id="file" type="file" accept=".ppt,.pptx,.html" hidden />
+    <script src="/workspace.js"></script>
+    <script src="/home.js"></script>
+  </body>
+</html>

@@ -1,0 +1,85 @@
+"use strict";
+const { chromium } = require(process.env.STUDIO_PLAYWRIGHT || "playwright-core");
+const {spawn}=require("node:child_process"),{createInterface}=require("node:readline");
+const fs=require("node:fs"),path=require("node:path"),assert=require("node:assert/strict");
+const [home,outDir]=process.argv.slice(2),script=path.resolve(__dirname,"../studio.py");
+const uri=new URL(JSON.parse(fs.readFileSync(path.join(home,"session.json"))).url);
+const auth={Authorization:"Bearer "+new URLSearchParams(uri.hash.slice(1)).get("access"),"Content-Type":"application/json"};
+async function api(path,body){const res=await fetch(uri.origin+path,{headers:auth,method:body?"POST":"GET",body:body?JSON.stringify(body):undefined});assert.ok(res.ok,await res.clone().text());return res.json()}
+function transport(){
+ const py=process.env.CLASSPAGE_TEST_PYTHON || "python";
+ const proc=spawn(py,["-B","-X","utf8",process.env.CLASSPAGE_TEST_SCRIPT || script,"--home",home,"mcp"],{windowsHide:true,stdio:["pipe","pipe","inherit"]});
+ let seq=0;const pending=new Map();
+ createInterface({input:proc.stdout}).on("line",line=>{const r=JSON.parse(line);const sent=pending.get(r.id);if(!sent)return;pending.delete(r.id);sent(r)});
+ const call=(method,params={})=>new Promise(resolve=>{const id=++seq;pending.set(id,resolve);proc.stdin.write(JSON.stringify({jsonrpc:"2.0",id,method,params})+"\n")});
+ async function tool(name,args,shouldFail=false){const res=await call("tools/call",{name:"studio_"+name,arguments:args});assert.ok(!res.error);assert.equal(!!res.result.isError,shouldFail);return shouldFail?null:JSON.parse(res.result.content[0].text)}
+ return {call,tool,seq:()=>seq,cancel:id=>proc.stdin.write(JSON.stringify({jsonrpc:"2.0",method:"notifications/cancelled",params:{requestId:id}})+"\n"),close:()=>proc.stdin.end()};
+}
+(async()=>{
+ fs.mkdirSync(outDir,{recursive:true});
+ const id=(await api("/api/create",{title:"会话绑定 · 课堂验收"})).id;
+ const initial=await api("/api/state/"+id);const slide=initial.deck.order[0],page=initial.deck.slides[slide];
+ const obj={type:"text",name:"引力箭头标注",text:"指向太阳",x:90,y:70,w:250,h:75,rotation:0,size:24,color:"#213f34",fill:"transparent",align:"left",bold:false,font:"system-ui"};
+ await api("/api/edit/"+id,{op:"edit",base:0,request:crypto.randomUUID(),edits:[{path:["slides",slide,"elements","arrow"],value:obj},{path:["slides",slide,"order"],value:["arrow"]},{path:["slides","p2"],value:{...page,title:"下一页"}},{path:["order"],value:[slide,"p2"]}]});
+ const a=transport(),b=transport();const browser=await chromium.launch({channel:"msedge"});const errors=[];
+ try {
+  for(const client of [a,b]){await client.call("initialize",{protocolVersion:"2024-11-05",capabilities:{},clientInfo:{name:"harness-qa",version:"1"}});const l=await client.call("tools/list");assert.ok(l.result.tools.some(t=>t.name==="studio_session_pair"))}
+  const ctx=await browser.newContext({viewport:{width:1400,height:920},permissions:["clipboard-read","clipboard-write"]});
+  const ui=await ctx.newPage(),other=await ctx.newPage();for(const p of [ui,other])p.on("pageerror",e=>errors.push(e.message));
+  const url=new URL(uri);url.searchParams.set("deck",id);
+  for(const p of [ui,other]){await p.goto(url.href);await p.getByRole("button",{name:"绑定已有会话",exact:true}).waitFor()}
+  async function pair(p,client,host,label){ await p.bringToFront();
+   await p.locator("#pairSession").click();await p.getByRole("button",{name:"生成配对提示词",exact:true}).click();const prompt=p.getByLabel("配对提示词",{exact:true});const value=await prompt.inputValue();
+   await p.getByRole("button",{name:"复制配对提示词",exact:true}).click();
+   await p.getByText("已复制配对提示词",{exact:true}).waitFor(); assert.ok((await p.evaluate(()=>navigator.clipboard.readText())).replaceAll("\r\n","\n")===value,"clipboard matches the prompt");
+   const code=value.match(/CP-[A-F0-9-]{14}/)[0];
+   const result=await client.tool("session_pair",{code,host,label});
+   await p.getByRole("button",{name:"断开绑定",exact:true}).waitFor();
+   await p.locator("#dismiss").click();
+   return {code,...result}
+  }
+  const ca=await pair(ui,a,"Codex","课件审查"),cb=await pair(other,b,"DSH","另一窗口");
+  await b.tool("session_pair",{code:ca.code,host:"WorkBuddy"},true);
+  const waiting=a.tool("session_receive",{credential:ca.credential,timeout:12});
+  assert.deepEqual((await a.call("ping")).result,{});
+  await ui.locator("#canvas [data-object=arrow]").click();
+  await ui.locator("#message").fill("请把这一处改为指向中心");await ui.locator("#sendFeedback").click();
+  const received=await waiting;assert.equal(received.message,"请把这一处改为指向中心");assert.deepEqual(received.context.selection,["arrow"]);assert.equal(received.objects[0].text,"指向太阳");
+  assert.deepEqual(await b.tool("session_receive",{credential:cb.credential,timeout:0}),{status:"timeout"});
+  assert.deepEqual((await b.tool("feedback",{id})).feedback,[]);
+  await b.tool("session_reply",{credential:cb.credential,feedback_id:received.feedbackId,reply:"误领"},true);
+  await ui.getByText(/已交给 MCP，待会话确认/).waitFor();
+  await a.tool("session_ack",{credential:ca.credential,feedback_id:received.feedbackId});
+  await ui.getByText(/会话已接收/).waitFor();
+  const args={credential:ca.credential,feedback_id:received.feedbackId,reply:"已将箭头标注改为指向中心。",edits:[{path:["slides",slide,"elements","arrow","text"],value:"指向中心"}]};
+  const receipt=await a.tool("session_reply",args);
+  assert.deepEqual(await a.tool("session_reply",args),receipt);
+  await ui.getByText(args.reply,{exact:true}).waitFor();
+  await ui.waitForFunction(()=>slide().elements.arrow.text==="指向中心");
+  await ui.screenshot({path:path.join(outDir,"paired-editor.png")});
+  assert.equal(await other.getByText(received.message,{exact:true}).count(),0);
+  await ui.locator("#regionTool").click();
+  const box=await ui.locator("#canvas").boundingBox();
+  const px=box.width/960,py=box.height/540;
+  await ui.mouse.move(box.x+70*px,box.y+50*py);await ui.mouse.down();await ui.mouse.move(box.x+370*px,box.y+180*py,{steps:8});await ui.mouse.up();
+  await ui.locator("#message").fill("框选位置测试");await ui.locator("#sendFeedback").click();
+  await ui.getByText("框选位置测试",{exact:true}).waitFor();
+  await ui.locator("#thumbs .thumb").nth(1).click();
+  await ui.waitForFunction(()=>pageId==="p2");
+  const before=(await api("/api/state/"+id)).revision;
+  await api("/api/edit/"+id,{op:"edit",base:before,request:crypto.randomUUID(),edits:[{path:["slides",slide,"elements","arrow","text"],value:"发送后的新文字"}]});
+  const reg=await a.tool("session_receive",{credential:ca.credential,timeout:4});
+  assert.deepEqual(reg.context.selection,["arrow"]);assert.ok(reg.context.region[2]>270 && reg.context.region[3]>100);
+  assert.equal(reg.context.slide,slide);assert.equal(reg.context.pageNumber,1);assert.equal(reg.revision,before);assert.equal(reg.objects[0].text,"指向中心");
+  await a.tool("session_reply",{credential:ca.credential,feedback_id:reg.feedbackId,reply:"已定位框选区域。"});
+  const delayed=b.tool("session_receive",{credential:cb.credential,timeout:40});b.cancel(b.seq());assert.deepEqual(await delayed,{status:"cancelled"});
+  await ui.locator("#pairSession").click();
+  await ui.getByText("会话已停止等待？",{exact:true}).click();
+  assert.ok((await ui.getByLabel("接续提示词",{exact:true}).inputValue()).includes("studio_session_receive"));
+  ui.once("dialog",d=>d.accept());
+  await ui.getByRole("button",{name:"断开绑定",exact:true}).click();await ui.getByRole("button",{name:"生成配对提示词"}).waitFor();
+  await a.tool("session_receive",{credential:ca.credential,timeout:0},true);
+  assert.deepEqual(errors,[]);fs.writeFileSync(path.join(outDir,"protocol.json"),JSON.stringify({two_real_stdio_clients:true,same_deck_two_windows:true,copy_pair:true,waiting_does_not_block_ping:true,one_time:true,no_cross_delivery:true,selection:received.context.selection,region:reg.context.region,flipped_and_edited_before_receive:true,original_text_preserved:true,acknowledged:true,atomic_edit_and_reply:true,idempotent:true,pending_wait_cancelled:true,revoked:true,errors},null,2));
+  console.log("Passed real stdio pairing, two simultaneous rooms, click/rectangle, acknowledgement, reply and revocation.");
+ }finally{a.close();b.close();await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});
