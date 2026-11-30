@@ -83,8 +83,8 @@ const SessionDock = (() => {
   }
   function pairingText(value) {
     return [
-      "请在当前聊天绑定课页 Studio 操作台。如果教育 MCP 提供 studio_session_pair，优先从 education-knowledge-base 调用并在该入口完成此会话的收件、确认和回复；否则使用独立 classpage 服务。",
-      "调用 studio_session_pair，code 为 "+value.code+"，host 填本聊天实际使用的 Codex、WorkBuddy、DSH 或“其他 MCP 客户端”，label 填便于我认出的聊天名称。能取得当前聊天的准确线程 ID 时填 thread。工具不可用时请说明需要注册课页 Studio MCP。",
+      "请在当前聊天绑定可页操作台。如果教育 MCP 提供 studio_session_pair，优先从 education-knowledge-base 调用并在该入口完成此会话的收件、确认和回复；否则使用独立 classpage 服务。",
+      "调用 studio_session_pair，code 为 "+value.code+"，host 填本聊天实际使用的 Codex、WorkBuddy、DSH 或“其他 MCP 客户端”，label 填便于我认出的聊天名称。能取得当前聊天的准确线程 ID 时填 thread。工具不可用时请说明需要注册可页 MCP。",
       "只在本聊天的工具参数中使用返回的 credential，不在回复里展示。配对后告诉我已绑定，直接调用 studio_session_receive 等待留言。",
       "收到 message 时，先用 studio_session_ack 确认 feedback_id，再按收到的页、对象、框选区域与动画步处理。需要画面时调用 studio_snapshot 并传接收到的 revision。",
       "用 studio_session_reply 把回复和可选 edits 一次回写；冲突时先复核最新页面。不要另外调用 studio_edit 重复写入。完成后继续等待；超时表示暂无消息，按宿主的等待能力续接。会话结束后，未领取留言保留。"
@@ -149,7 +149,7 @@ const SessionDock = (() => {
         body.append(nodes("p","原绑定已在其他窗口变更。可重新配对，或将后续留言发送到此课件的普通待办。","minor"));
         body.append(action("使用普通待办",()=>{moved=false;renderDock(true);paintDialog();}));
       }
-      body.append(nodes("p","将提示词粘贴到想绑定的聊天。该聊天需要接入同一工作区的课页 Studio MCP。","minor"));
+      body.append(nodes("p","将提示词粘贴到想绑定的聊天。该聊天需要接入同一工作区的可页 MCP。","minor"));
       if(link && code?.link===link.id) {
         body.append(nodes("p","配对码 "+code.code+" · 有效至 "+new Date(code.expires*1000).toLocaleTimeString()));
         copyBox(body,pairingText(code),"配对提示词");

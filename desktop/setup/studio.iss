@@ -1,14 +1,15 @@
-﻿#define Product "课页 Studio"
+﻿#define Product "可页"
 [Setup]
 AppId=ClasspageStudio.Desktop
 ChangesAssociations=yes
 AppName={#Product}
-AppVersion=1.3.0
+AppVersion=1.4.0
 AppPublisher=BooksBoss17
-AppPublisherURL=https://github.com/BooksBoss17/ClasspageStudio
-AppSupportURL=https://github.com/BooksBoss17/ClasspageStudio/issues
-DefaultDirName={localappdata}\Programs\ClasspageStudio
+AppPublisherURL=https://github.com/BooksBoss17/Keye
+AppSupportURL=https://github.com/BooksBoss17/Keye/issues
+DefaultDirName={localappdata}\Programs\Keye
 DefaultGroupName={#Product}
+UsePreviousGroup=no
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
@@ -16,9 +17,9 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 WizardStyle=modern
 OutputDir={#BuildRoot}
-OutputBaseFilename=ClasspageStudio-Setup-x64
+OutputBaseFilename=Keye-Setup-x64
 SetupIconFile=..\studio.ico
-UninstallDisplayIcon={app}\ClasspageStudio.exe
+UninstallDisplayIcon={app}\Keye.exe
 Compression=lzma2
 SolidCompression=yes
 CloseApplications=no
@@ -29,33 +30,37 @@ DisableWelcomePage=no
 ShowLanguageDialog=no
 
 [Tasks]
-Name: codex; Description: "Codex"; GroupDescription: "为以下 Agent 登记 Studio MCP"; Check: HasCodex
-Name: dsh; Description: "DeepSeek Harness 桌面版"; GroupDescription: "为以下 Agent 登记 Studio MCP"; Check: HasDSH
-Name: workbuddy; Description: "WorkBuddy"; GroupDescription: "为以下 Agent 登记 Studio MCP"; Check: HasWorkBuddy
+Name: codex; Description: "Codex"; GroupDescription: "为以下 Agent 登记 可页 MCP"; Check: HasCodex
+Name: dsh; Description: "DeepSeek Harness 桌面版"; GroupDescription: "为以下 Agent 登记 可页 MCP"; Check: HasDSH
+Name: workbuddy; Description: "WorkBuddy"; GroupDescription: "为以下 Agent 登记 可页 MCP"; Check: HasWorkBuddy
 Name: desktopicon; Description: "创建桌面快捷方式"; GroupDescription: "快捷方式"; Flags: unchecked
 
 [Files]
 #include BuildRoot + "\files.iss"
+Source: "{#BuildRoot}\payload\Keye.exe"; DestDir: "{app}"; DestName: "ClasspageStudio.exe"; Flags: ignoreversion; Check: FileExists(ExpandConstant('{app}\ClasspageStudio.exe'))
 Source: "{#BuildRoot}\net48.exe"; Flags: dontcopy
 Source: "{#BuildRoot}\webview.exe"; Flags: dontcopy
 
 [Registry]
-Root: HKCU; Subkey: "Software\Classes\ClasspageStudio.Slide"; ValueType: string; ValueData: "课页幻灯片"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\ClasspageStudio.Slide\DefaultIcon"; ValueType: string; ValueData: """{app}\ClasspageStudio.exe"",0"
+Root: HKCU; Subkey: "Software\Classes\ClasspageStudio.Slide"; ValueType: string; ValueData: "可页幻灯片"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\ClasspageStudio.Slide\DefaultIcon"; ValueType: string; ValueData: """{app}\Keye.exe"",0"
 Root: HKCU; Subkey: "Software\Classes\ClasspageStudio.Slide\shell"; ValueType: string; ValueData: "open"
-Root: HKCU; Subkey: "Software\Classes\ClasspageStudio.Slide\shell\open\command"; ValueType: string; ValueData: """{app}\ClasspageStudio.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\ClasspageStudio.Slide\shell\open\command"; ValueType: string; ValueData: """{app}\Keye.exe"" ""%1"""
 Root: HKCU; Subkey: "Software\Classes\.htmlppt\OpenWithProgids"; ValueType: string; ValueName: "ClasspageStudio.Slide"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\Classes\.htmlppt"; ValueType: string; ValueData: "ClasspageStudio.Slide"; Flags: createvalueifdoesntexist uninsdeletekeyifempty
 
 [InstallDelete]
-Type: files; Name: "{group}\课页播放器.lnk"
+Type: files; Name: "{userprograms}\课页 Studio\课页播放器.lnk"
+Type: files; Name: "{userprograms}\课页 Studio\课页 Studio.lnk"
+Type: dirifempty; Name: "{userprograms}\课页 Studio"
+Type: files; Name: "{userdesktop}\课页 Studio.lnk"
 
 [Icons]
-Name: "{group}\课页 Studio"; Filename: "{app}\ClasspageStudio.exe"
-Name: "{userdesktop}\课页 Studio"; Filename: "{app}\ClasspageStudio.exe"; Tasks: desktopicon
+Name: "{group}\可页"; Filename: "{app}\Keye.exe"
+Name: "{userdesktop}\可页"; Filename: "{app}\Keye.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\ClasspageStudio.exe"; Description: "打开课页 Studio"; Flags: postinstall nowait skipifsilent unchecked
+Filename: "{app}\Keye.exe"; Description: "打开可页"; Flags: postinstall nowait skipifsilent unchecked
 
 [UninstallRun]
 Filename: "{app}\runtime\python.exe"; Parameters: "-B -X utf8 ""{app}\setup\agents.py"" remove codex dsh workbuddy"; Flags: runhidden waituntilterminated; RunOnceId: RemoveClasspageRegistrations
@@ -150,12 +155,12 @@ begin
   if WizardIsTaskSelected('codex') then Hosts := Hosts + ' codex';
   if WizardIsTaskSelected('dsh') then Hosts := Hosts + ' dsh';
   if WizardIsTaskSelected('workbuddy') then Hosts := Hosts + ' workbuddy';
-  Log('Studio MCP registration tasks:' + Hosts);
+  Log('可页 MCP registration tasks:' + Hosts);
   if Hosts = '' then exit;
   Command := '-B -X utf8 "' + ExpandConstant('{app}\setup\agents.py') + '" install' + Hosts;
   if (not Exec(ExpandConstant('{app}\runtime\python.exe'),Command,'',SW_HIDE,ewWaitUntilTerminated,RC)) or (RC <> 0) then begin
     AgentFailure := True;
-    SuppressibleMsgBox('Studio 已安装。部分 Agent 登记失败。请查看 %LOCALAPPDATA%\ClasspageStudio\agent-setup-error.txt，处理后可重新运行安装程序。',mbError,MB_OK,IDOK);
+    SuppressibleMsgBox('可页已安装。部分 Agent 登记失败。请查看 %LOCALAPPDATA%\ClasspageStudio\agent-setup-error.txt，处理后可重新运行安装程序。',mbError,MB_OK,IDOK);
   end;
 end;
 
@@ -173,7 +178,7 @@ begin
 end;
 
 [Messages]
-WelcomeLabel1=安装课页 Studio
-WelcomeLabel2=安装程序将检查运行环境，按需联网补装，然后安装课页 Studio。请先关闭正在运行的课页 Studio。
-SelectTasksLabel2=选择需要接入的 Agent。配置生效后，在 Studio 中生成配对提示词并粘贴到目标聊天。
-FinishedLabel=课页 Studio 已安装。请在所选 Agent 中重新加载工具；若未显示，可正常退出并重新打开该 Agent。WorkBuddy 首次接入请在自定义连接器中信任 classpage。
+WelcomeLabel1=安装可页
+WelcomeLabel2=安装程序将检查运行环境，按需联网补装，然后安装可页。请先关闭正在运行的可页。
+SelectTasksLabel2=选择需要接入的 Agent。配置生效后，在可页中生成配对提示词并粘贴到目标聊天。
+FinishedLabel=可页已安装。请在所选 Agent 中重新加载工具；若未显示，可正常退出并重新打开该 Agent。WorkBuddy 首次接入请在自定义连接器中信任 classpage。

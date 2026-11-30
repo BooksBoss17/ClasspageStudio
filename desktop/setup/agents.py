@@ -1,4 +1,4 @@
-"""Register the installed Studio stdio service in per-user agent profiles."""
+"""Register the installed Keye stdio service in per-user agent profiles."""
 import argparse
 import codecs
 import json

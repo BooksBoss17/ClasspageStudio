@@ -12,7 +12,7 @@ from studio import DEFAULT_HOME
 
 def execute(request):
     name = request["name"].removeprefix("studio_")
-    check(name in TOOLS, "未知课页工具")
+    check(name in TOOLS, "未知可页工具")
     args = request["args"]
     check(isinstance(args, dict), "参数必须为对象")
     workspace = Path(request["workspace"])

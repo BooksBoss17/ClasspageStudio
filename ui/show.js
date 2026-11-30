@@ -6,7 +6,7 @@
   const state = await fetch("/api/state/" + encodeURIComponent(id));
   if (!state.ok) throw Error("课件读取失败 (" + state.status + ")");
   const {deck,revision} = await state.json();
-  document.title = deck.title + " · 课页放映";
+  document.title = deck.title + " · 可页放映";
   const dispose = Classpage.play(deck, key => "/asset/" + key,
     document.getElementById("stage"), document.getElementById("controls"), {
       page: Math.max(0, deck.order.indexOf(query.get("slide"))),

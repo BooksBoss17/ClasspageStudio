@@ -3,6 +3,10 @@ using System.IO;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 
+[assembly: System.Reflection.AssemblyTitle("可页")]
+[assembly: System.Reflection.AssemblyProduct("可页")]
+[assembly: System.Reflection.AssemblyFileVersion("1.4.0.0")]
+
 internal static class Program
 {
     private static void RetryPendingAgentSetup()
@@ -65,6 +69,6 @@ internal static class Program
 
     internal static void Alert(string text)
     {
-        MessageBox.Show(text, "课页 Studio", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        MessageBox.Show(text, "可页", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 }

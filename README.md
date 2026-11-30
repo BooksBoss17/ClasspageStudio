@@ -1,7 +1,7 @@
-# 课页 Studio · Classpage Studio
+# 可页 · Keye
 
 独立项目的自有源码按 AGPL-3.0-only 发布，见 [LICENSE](LICENSE)。
-Windows x64 安装包和 SHA-256 校验文件见 [GitHub Releases](https://github.com/BooksBoss17/ClasspageStudio/releases)。
+Windows x64 安装包和 SHA-256 校验文件见 [GitHub Releases](https://github.com/BooksBoss17/Keye/releases)。
 第三方组件及素材许可见 [第三方说明](THIRD_PARTY_NOTICES.md)。
 
 本机 HTML 课件工作台。教师和 agent 可以同时编辑同一份文稿，按对象、页码或放映步骤留下意见。导出的同名 HTML 内嵌课件数据、播放器与素材，可在浏览器离线放映，也可重新导入编辑。
@@ -10,13 +10,13 @@ Windows x64 安装包和 SHA-256 校验文件见 [GitHub Releases](https://githu
 
 ## 使用
 
-双击课页幻灯片（`.htmlppt`）即可进入课页 Studio 编辑器。点“放映”从当前页全屏播放，按 Esc 返回编辑器。分享给浏览器用户时，可在“导出”中选择 HTML。
+双击可页幻灯片（`.htmlppt`）即可进入可页编辑器。点“放映”从当前页全屏播放，按 Esc 返回编辑器。分享给浏览器用户时，可在“导出”中选择 HTML。
 
-Windows x64 安装版会先检测 .NET Framework 4.8 与 WebView2 Runtime，缺少时使用微软联网安装组件补装。应用安装在当前用户的 `%LOCALAPPDATA%\Programs\ClasspageStudio`，数据默认存入 `%LOCALAPPDATA%\ClasspageStudio`。安装时可勾选本机已检测到的 Codex、DeepSeek Harness 桌面版和 WorkBuddy。首次使用 Agent 时刷新工具清单，WorkBuddy 在“自定义连接器”中信任 classpage，然后把操作台生成的配对提示词粘贴到目标聊天。后装 Agent 时可再次运行安装程序勾选接入。
+Windows x64 安装版会先检测 .NET Framework 4.8 与 WebView2 Runtime，缺少时使用微软联网安装组件补装。应用安装在当前用户的 `%LOCALAPPDATA%\Programs\Keye`，升级沿用原安装目录，数据默认存入 `%LOCALAPPDATA%\ClasspageStudio`。安装时可勾选本机已检测到的 Codex、DeepSeek Harness 桌面版和 WorkBuddy。首次使用 Agent 时刷新工具清单，WorkBuddy 在“自定义连接器”中信任 classpage，然后把操作台生成的配对提示词粘贴到目标聊天。后装 Agent 时可再次运行安装程序勾选接入。
 
-Windows x64 桌面便携包通过 `ClasspageStudio.exe` 进入主页、编辑课件和全屏放映。桌面版使用系统 WebView2，并随包附带私有 Python。[桌面版使用与构建](desktop/README.md)
+Windows x64 桌面便携包通过 `Keye.exe` 进入主页、编辑课件和全屏放映。桌面版使用系统 WebView2，并随包附带私有 Python。[桌面版使用与构建](desktop/README.md)
 
-Windows 上安装 Python 3.11 或更新版本，双击 `Studio.cmd`。不指定文件时，浏览器和 Windows 操作台都会进入主页。主页显示真实打开过的文稿，按上次打开顺序排列，支持首屏预览、按名称搜索和卡片／列表切换。此前已有的文稿可在“全部课件”找到。在编辑器中点击左上角品牌返回主页，顶部“打开”（Ctrl+O）进入课件库，可新建或导入 PPT、PPTX 和 Studio HTML。也可将文件拖到启动器。WPS 原件导入需要本机 WPS 演示已注册 COM；网页编辑与离线放映使用浏览器。核心运行时使用 Python 标准库。
+Windows 上安装 Python 3.11 或更新版本，双击 `Keye.cmd`。不指定文件时，浏览器和 Windows 操作台都会进入主页。主页显示真实打开过的文稿，按上次打开顺序排列，支持首屏预览、按名称搜索和卡片／列表切换。此前已有的文稿可在“全部课件”找到。在编辑器中点击左上角品牌返回主页，顶部“打开”（Ctrl+O）进入课件库，可新建或导入 PPT、PPTX 和 可页 HTML。也可将文件拖到启动器。WPS 原件导入需要本机 WPS 演示已注册 COM；网页编辑与离线放映使用浏览器。核心运行时使用 Python 标准库。
 
 - 顶部“保存”（Ctrl+S）将正在编辑的字段写入课件库；“导出”可生成离线文件。工作区设置可调整网格和缩略图密度，保存在本机课件库。F5 从头放映，Shift+F5 或“放映”从当前页开始。
 - 右侧可选择设计、图层和动画；窄窗点击画布工具栏的“编辑工具”展开。单击对象查看属性；拖动对象移动，拖动选框右下角缩放。Shift 或 Ctrl 点击多选。图层区可选中被其他对象遮住的元素。多选后可对齐和组合。双击文本对象进入内容字段。
@@ -52,7 +52,7 @@ Windows 上安装 Python 3.11 或更新版本，双击 `Studio.cmd`。不指定�
 
 在画布上点选对象、框选区域或直接对整页发送留言。操作台记录发送时的课件版本、页面、选区和放映步。绑定聊天通过 `studio_session_receive` 获取留言，通过 `studio_session_ack` 确认收件，通过 `studio_session_reply` 一次写入回复和可选的页面修改。工具等待最长 45 秒，可以续等。宿主回合已结束时留言保存在本机，恢复该聊天后可继续领取。历史版本的画面可用 `studio_snapshot` 指定 `revision` 查看。
 
-Codex 可在绑定时附上准确线程 ID，然后在绑定面板启用“Codex 空闲唤醒”。需有 Node 22 或更新版本，并能通过本机 `codex app-server proxy` 访问同一条已加载线程；已有回环 WebSocket 的安装也可在启动操作台前设置 `CLASSPAGE_CODEX_WS`。Studio 验证该线程中粘贴的本次配对码，空闲时向原线程发一条领取提醒。实际送达以 MCP 回执为准。WorkBuddy、DSH 及普通 MCP 客户端使用会话主动等待和续领。
+Codex 可在绑定时附上准确线程 ID，然后在绑定面板启用“Codex 空闲唤醒”。需有 Node 22 或更新版本，并能通过本机 `codex app-server proxy` 访问同一条已加载线程；已有回环 WebSocket 的安装也可在启动操作台前设置 `CLASSPAGE_CODEX_WS`。可页验证该线程中粘贴的本次配对码，空闲时向原线程发一条领取提醒。实际送达以 MCP 回执为准。WorkBuddy、DSH 及普通 MCP 客户端使用会话主动等待和续领。
 
 通用课件待办可通过 `studio_library`、`studio_feedback`、`studio_inspect` 和 `studio_edit` 处理。编辑器在已绑定的窗口中将新留言专送绑定会话。
 

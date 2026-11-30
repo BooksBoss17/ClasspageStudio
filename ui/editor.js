@@ -403,7 +403,7 @@ let canvasStamp = null;
 function render(preserveFocus = false) {
   $("docname").textContent = S.deck.title;
   $("docname").title = S.deck.title + " · 课件库";
-  document.title = S.deck.title + " · 课页 Studio";
+  document.title = S.deck.title + " · 可页";
   $("saved").textContent = failedWrites.has(docId) ? "修改未保存" : "● 已保存";
   $("undo").disabled = !S.canUndo;
   $("redo").disabled = !S.canRedo;
@@ -2314,7 +2314,7 @@ $("redo").onclick = () => command("redo");
 $("export").onclick = () => {
   const body = openDialog("导出课件");
   for (const [url, label, query = ""] of [
-    ["export", "课页幻灯片（.htmlppt）· 双击进入 Studio 编辑", "?format=htmlppt"],
+    ["export", "可页幻灯片（.htmlppt）· 双击进入可页编辑", "?format=htmlppt"],
     ["export", "同名 HTML · 浏览器离线放映"],
     ["package", "课件包 ZIP · HTML 和逐页图片"],
   ])

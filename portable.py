@@ -1,4 +1,4 @@
-"""Read WPS native object exports, legacy knowledge packages and Studio HTML."""
+"""Read WPS native object exports, legacy knowledge packages and Keye HTML."""
 
 import base64
 import hashlib

@@ -96,7 +96,7 @@ def import_path(store, path, *, reopen=False):
     path = Path(path).resolve(strict=True)
     if path.suffix.lower() in {".ppt", ".pptx"}:
         return import_ppt(store, path, reopen=reopen)
-    check(path.suffix.lower() in {".html", ".htmlppt"}, "支持 PPT、PPTX、课页 HTMLPPT 或 HTML")
+    check(path.suffix.lower() in {".html", ".htmlppt"}, "支持 PPT、PPTX、可页 HTMLPPT 或 HTML")
     images = path.parent / "images"
     return read_html(
         store,
@@ -601,7 +601,7 @@ def main():
         print(dump({"url": url, "deck": target}), flush=True)
     else:
         connection.write_text(dump({"url": url, "pid": os.getpid()}), "utf8")
-        print("课页 Studio " + url, flush=True)
+        print("可页 " + url, flush=True)
         if not args.no_browser:
             webbrowser.open(url)
     try:

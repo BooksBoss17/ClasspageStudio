@@ -9,14 +9,14 @@ import tempfile
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-REPO = "BooksBoss17/ClasspageStudio"
+REPO = "BooksBoss17/Keye"
 API = f"https://api.github.com/repos/{REPO}"
-INSTALLER = "ClasspageStudio-Setup-x64.exe"
+INSTALLER = "Keye-Setup-x64.exe"
 SUMS = "SHA256SUMS.txt"
 
 
 def request(url, accept):
-    return urlopen(Request(url, headers={"Accept": accept, "User-Agent": "ClasspageStudio-Site"}), timeout=60)
+    return urlopen(Request(url, headers={"Accept": accept, "User-Agent": "Keye-Site"}), timeout=60)
 
 
 def verify(folder, assets):

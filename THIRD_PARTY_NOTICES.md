@@ -1,6 +1,6 @@
 # 第三方组件与素材
 
-课页 Studio 项目自有代码使用 [GNU Affero General Public License v3.0 only](LICENSE)。以下组件和数据各自适用上游条款。
+可页 项目自有代码使用 [GNU Affero General Public License v3.0 only](LICENSE)。以下组件和数据各自适用上游条款。
 
 | 组件 | 版本及来源 | 发行方式 |
 | --- | --- | --- |

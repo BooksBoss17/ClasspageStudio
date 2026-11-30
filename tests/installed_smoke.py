@@ -1,4 +1,4 @@
-"""Check the installed notices and the standalone Classpage Studio MCP."""
+"""Check the installed notices and the standalone Keye MCP."""
 import json
 import os
 from pathlib import Path
@@ -10,7 +10,7 @@ root=Path(sys.argv[1]).resolve(strict=True)
 for name in ("LICENSE","NOTICE","THIRD_PARTY_NOTICES.md"):
     source=Path(__file__).resolve().parents[1]/name
     assert (root/name).read_bytes()==source.read_bytes(),name
-for name in ("ClasspageStudio.exe","runtime/LICENSE.txt",
+for name in ("Keye.exe","runtime/LICENSE.txt",
              "WebView2-LICENSE.txt","WebView2-NOTICE.txt","setup/PyYAML-LICENSE.txt"):
     assert (root/name).is_file(),name
 assert not (root/"ClasspagePlayer.exe").exists(), "Expected a single desktop entry"
@@ -18,7 +18,7 @@ import winreg
 with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, ".htmlppt") as key:
     assert winreg.QueryValueEx(key, "")[0] == "ClasspageStudio.Slide"
 with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, r"ClasspageStudio.Slide\shell\open\command") as key:
-    assert winreg.QueryValueEx(key, "")[0].casefold() == f'"{root / "ClasspageStudio.exe"}" "%1"'.casefold()
+    assert winreg.QueryValueEx(key, "")[0].casefold() == f'"{root / "Keye.exe"}" "%1"'.casefold()
 with tempfile.TemporaryDirectory(prefix="studio-installed-smoke-") as folder:
     env=dict(os.environ,CLASSPAGE_STUDIO_HOME=folder)
     command=[root/"runtime/python.exe","-B","-X","utf8",root/"setup/service.py"]

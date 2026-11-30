@@ -29,7 +29,7 @@ internal sealed class StudioWindow : Form
         this.player = player;
         this.editor = editor;
         route = player ? "/show.html" : "/";
-        Text = player ? "课页播放器" : "课页 Studio";
+        Text = player ? "可页播放器" : "可页";
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(1240, 800);
         MinimumSize = new Size(480, 320);
@@ -139,7 +139,7 @@ internal sealed class StudioWindow : Form
                     Filter = e.ResultFilePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
                         ? "课件包 (*.zip)|*.zip"
                         : e.ResultFilePath.EndsWith(".htmlppt", StringComparison.OrdinalIgnoreCase)
-                            ? "课页幻灯片 (*.htmlppt)|*.htmlppt" : "离线 HTML (*.html)|*.html",
+                            ? "可页幻灯片 (*.htmlppt)|*.htmlppt" : "离线 HTML (*.html)|*.html",
                     OverwritePrompt = true
                 }) {
                     if (dialog.ShowDialog(this) == DialogResult.OK) e.ResultFilePath = dialog.FileName;
@@ -246,7 +246,7 @@ internal sealed class StudioWindow : Form
         } catch (InvalidOperationException) { }
         finally { pendingSave=null; }
         if (IsDisposed) return;
-        if (!saved && MessageBox.Show(this,"未能确认最后一次保存。仍要关闭操作台吗？","课页 Studio",
+        if (!saved && MessageBox.Show(this,"未能确认最后一次保存。仍要关闭操作台吗？","可页",
             MessageBoxButtons.YesNo,MessageBoxIcon.Question) != DialogResult.Yes) return;
         canClose=true;
         BeginInvoke(new Action(Close));

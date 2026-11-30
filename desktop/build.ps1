@@ -58,7 +58,7 @@ $refs = @('/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll',
 $sources = Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' -File | ForEach-Object FullName
 $opts = @('/nologo','/target:winexe','/platform:x64','/optimize+','/utf8output','/codepage:65001',
     ('/win32manifest:' + (Join-Path $PSScriptRoot 'app.manifest')),('/win32icon:' + (Join-Path $PSScriptRoot 'studio.ico')),
-    ('/out:' + (Join-Path $stage 'ClasspageStudio.exe')))
+    ('/out:' + (Join-Path $stage 'Keye.exe')))
 & $compiler @opts @refs @sources
 if ($LASTEXITCODE) {throw 'Compilation failed: ClasspageStudio'}
 [IO.Directory]::Move($stage,$out)

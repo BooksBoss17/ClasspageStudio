@@ -6,7 +6,7 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
-// One private service per application. The library can also be accessed by Studio MCP.
+// One private service per application. The library can also be accessed by Keye MCP.
 internal sealed class Backend : IDisposable
 {
     internal Uri Origin { get; private set; }

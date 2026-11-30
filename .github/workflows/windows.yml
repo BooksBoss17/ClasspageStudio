@@ -48,14 +48,14 @@ jobs:
         run: |
           $log = "$env:RUNNER_TEMP/studio-install.log"
           $target = "$env:RUNNER_TEMP/StudioInstalled"
-          $setup = Start-Process -FilePath "$env:RUNNER_TEMP/StudioBuild/ClasspageStudio-Setup-x64.exe" -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS','/TASKS=""',('/DIR="' + $target + '"'),('/LOG="' + $log + '"')) -Wait -PassThru
+          $setup = Start-Process -FilePath "$env:RUNNER_TEMP/StudioBuild/Keye-Setup-x64.exe" -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS','/TASKS=""',('/DIR="' + $target + '"'),('/LOG="' + $log + '"')) -Wait -PassThru
           Get-Content -LiteralPath $log -Tail 25
           if ($setup.ExitCode -ne 0) { exit $setup.ExitCode }
           python -B -X utf8 tests/installed_smoke.py $target
       - uses: actions/upload-artifact@v4
         with:
-          name: ClasspageStudio-Windows-x64
-          path: ${{ runner.temp }}/StudioBuild/ClasspageStudio-Setup-x64.exe
+          name: Keye-Windows-x64
+          path: ${{ runner.temp }}/StudioBuild/Keye-Setup-x64.exe
           if-no-files-found: error
 
 
@@ -73,7 +73,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: ClasspageStudio-Windows-x64
+          name: Keye-Windows-x64
           path: build/release
       - name: Publish the tested installer and verify anonymous downloads
         shell: pwsh
@@ -88,7 +88,7 @@ jobs:
           $existing = gh api "repos/$env:GH_REPO/git/matching-refs/tags/$tag" --jq 'length'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($existing -eq '0') {
-            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' tag -a $tag $env:GITHUB_SHA -m "Classpage Studio $version"
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' tag -a $tag $env:GITHUB_SHA -m "Keye $version"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             git push origin "refs/tags/$tag"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -98,7 +98,7 @@ jobs:
           if ($tagObject.type -ne 'tag') { throw 'Expected an annotated release tag' }
           $tagCommit = gh api "repos/$env:GH_REPO/git/tags/$($tagObject.sha)" --jq '.object.sha'
           if ($tagCommit -ne $env:GITHUB_SHA) { throw 'Release tag SHA differs from tested SHA' }
-          $file = 'ClasspageStudio-Setup-x64.exe'
+          $file = 'Keye-Setup-x64.exe'
           $release = Resolve-Path build/release
           $asset = Join-Path $release $file
           $checksum = Join-Path $release 'SHA256SUMS.txt'
@@ -109,7 +109,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $current = $releases | Where-Object {$_.tag_name -eq $tag}
           if (!$current) {
-            gh release create $tag --verify-tag --draft --title "课页 Studio $version" --notes-file $notes $asset $checksum
+            gh release create $tag --verify-tag --draft --title "可页 $version" --notes-file $notes $asset $checksum
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $current = gh api "repos/$env:GH_REPO/releases?per_page=100" | ConvertFrom-Json | Where-Object {$_.tag_name -eq $tag}
           }
