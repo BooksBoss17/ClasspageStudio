@@ -3,8 +3,8 @@
 适用于 Windows x64，需要 .NET Framework 4.8 和 Microsoft Edge WebView2 Runtime。程序包内附 CPython 3.13.11、WebView2 SDK 1.0.3537.50 的运行组件和对应的许可证。缺少 WebView2 时安装微软提供的 [Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。
 
 - 解压整个压缩包，在同一目录双击 **ClasspageStudio.exe** 打开操作台。无文件启动进入主页，点击最近课件卡片继续编辑，或选择“新建课件”“打开文件”；编辑时点左上角品牌返回主页，也可把课页 HTML、PPT、PPTX 拖到这个 exe 上打开。导入 PowerPoint 原件需要本机已注册 WPS 演示接口。
-- 在编辑器点 **放映**，从当前页打开独立全屏窗口。检测到多个显示器时优先使用另一台。Esc 或放映控制栏中的「退出」返回编辑器；「反馈此刻」回到编辑器的对应页与动画步。
-- 双击 **ClasspagePlayer.exe** 选择单文件课页 HTML，或把 HTML 拖到这个 exe 上直接放映。单独放映使用临时课件库。
+- 在编辑器点 **放映**，播放器会在编辑器所在屏幕从当前页全屏放映。连接多个显示器时，展开底部控制栏点「切换屏幕」可将同一放映窗口移到下一台显示器。Esc 或「退出」返回编辑器；「反馈此刻」回到对应页与动画步。
+- 安装后双击 `.htmlppt` 进入 Studio 编辑器，也可以将 `.htmlppt` 或 `.html` 课件拖到 Studio 图标上打开。F5 从第一页放映，Shift+F5 从当前页放映。退出时可选择将本次笔迹保存到课件库。
 - 课件库默认在 `%LOCALAPPDATA%/ClasspageStudio/studio.sqlite`，可用 `CLASSPAGE_STUDIO_HOME` 指定编辑工作区。最近打开记录保存在该库中，后台读取和独立放映不会改变排序。同名且文件内容相同的文件通过操作台再次打开时，会继续使用已保存的库内文稿。桌面操作台和指定同一工作区的 Studio MCP 可协同编辑。
 - 每个应用进程仅监听本机回环地址，在关闭最后一个主窗口时退出后端。临时 WebView2 用户目录位于系统临时目录。课件、动画和素材可离线工作，在线模型仅在用户配置后使用。
 

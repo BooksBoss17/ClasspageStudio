@@ -18,6 +18,32 @@ from store import Store
 
 
 class StoreTests(unittest.TestCase):
+    def test_ink_geometry_and_masks_roundtrip_and_validate(self):
+        from deck import element, validate
+        deck = example()
+        obj = element("ink", name="红笔", color="#ff5555", size=4)
+        obj["ink"] = dict(view=[0, 0, 20, 10], points=[{"x": 4, "y": 5}],
+                          masks=[dict(width=8, points=[{"x": 6, "y": 5}], matrix=[1, 0, 0, 1, 0, 0])])
+        page = deck["slides"][deck["order"][0]]
+        page["order"].append("ink1")
+        page["elements"]["ink1"] = obj
+        key = self.db.create(deck)
+        loaded = read_html(self.db, offline(self.db, key), "测试.htmlppt")
+        self.assertEqual(self.db.portable(key), self.db.portable(loaded))
+        obj["ink"]["masks"][0]["matrix"] = [1, 0]
+        with self.assertRaises(ValueError):
+            validate(deck)
+
+    def test_both_presentation_extensions_roundtrip_the_same_deck(self):
+        from studio import import_path
+        document = offline(self.db, self.key)
+        for suffix in (".html", ".htmlppt", ".HTMLPPT"):
+            with self.subTest(suffix=suffix):
+                path = Path(self.tmp.name) / filename("课堂 讲义", suffix)
+                path.write_text(document, encoding="utf8")
+                imported = import_path(self.db, path)
+                self.assertEqual(self.db.portable(imported), self.db.portable(self.key))
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)

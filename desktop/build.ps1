@@ -56,13 +56,10 @@ foreach ($name in 'LICENSE','NOTICE','THIRD_PARTY_NOTICES.md') {
 $refs = @('/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll','/reference:System.Web.Extensions.dll',
     ('/reference:' + (Join-Path $stage 'Microsoft.Web.WebView2.Core.dll')),('/reference:' + (Join-Path $stage 'Microsoft.Web.WebView2.WinForms.dll')))
 $sources = Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' -File | ForEach-Object FullName
-foreach ($name in 'ClasspageStudio','ClasspagePlayer') {
-    $opts = @('/nologo','/target:winexe','/platform:x64','/optimize+','/utf8output','/codepage:65001',
-        ('/win32manifest:' + (Join-Path $PSScriptRoot 'app.manifest')),('/win32icon:' + (Join-Path $PSScriptRoot 'studio.ico')),
-        ('/out:' + (Join-Path $stage ($name + '.exe'))))
-    if ($name -eq 'ClasspagePlayer') {$opts += '/define:PLAYER'}
-    & $compiler @opts @refs @sources
-    if ($LASTEXITCODE) {throw "Compilation failed: $name"}
-}
+$opts = @('/nologo','/target:winexe','/platform:x64','/optimize+','/utf8output','/codepage:65001',
+    ('/win32manifest:' + (Join-Path $PSScriptRoot 'app.manifest')),('/win32icon:' + (Join-Path $PSScriptRoot 'studio.ico')),
+    ('/out:' + (Join-Path $stage 'ClasspageStudio.exe')))
+& $compiler @opts @refs @sources
+if ($LASTEXITCODE) {throw 'Compilation failed: ClasspageStudio'}
 [IO.Directory]::Move($stage,$out)
 Write-Output $out

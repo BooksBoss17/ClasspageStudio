@@ -1,8 +1,9 @@
 ﻿#define Product "课页 Studio"
 [Setup]
 AppId=ClasspageStudio.Desktop
+ChangesAssociations=yes
 AppName={#Product}
-AppVersion=1.2.0
+AppVersion=1.3.0
 AppPublisher=BooksBoss17
 AppPublisherURL=https://github.com/BooksBoss17/ClasspageStudio
 AppSupportURL=https://github.com/BooksBoss17/ClasspageStudio/issues
@@ -38,9 +39,19 @@ Name: desktopicon; Description: "创建桌面快捷方式"; GroupDescription: "�
 Source: "{#BuildRoot}\net48.exe"; Flags: dontcopy
 Source: "{#BuildRoot}\webview.exe"; Flags: dontcopy
 
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\ClasspageStudio.Slide"; ValueType: string; ValueData: "课页幻灯片"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\ClasspageStudio.Slide\DefaultIcon"; ValueType: string; ValueData: """{app}\ClasspageStudio.exe"",0"
+Root: HKCU; Subkey: "Software\Classes\ClasspageStudio.Slide\shell"; ValueType: string; ValueData: "open"
+Root: HKCU; Subkey: "Software\Classes\ClasspageStudio.Slide\shell\open\command"; ValueType: string; ValueData: """{app}\ClasspageStudio.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.htmlppt\OpenWithProgids"; ValueType: string; ValueName: "ClasspageStudio.Slide"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.htmlppt"; ValueType: string; ValueData: "ClasspageStudio.Slide"; Flags: createvalueifdoesntexist uninsdeletekeyifempty
+
+[InstallDelete]
+Type: files; Name: "{group}\课页播放器.lnk"
+
 [Icons]
 Name: "{group}\课页 Studio"; Filename: "{app}\ClasspageStudio.exe"
-Name: "{group}\课页播放器"; Filename: "{app}\ClasspagePlayer.exe"
 Name: "{userdesktop}\课页 Studio"; Filename: "{app}\ClasspageStudio.exe"; Tasks: desktopicon
 
 [Run]
@@ -123,9 +134,18 @@ begin
 end;
 
 procedure CurStepChanged(Step: TSetupStep);
-var Hosts, Command: String; RC: Integer;
+var Hosts, Command, OldCommand, OldLabel, EditKey: String; RC: Integer;
 begin
   if Step <> ssPostInstall then exit;
+  EditKey := 'Software\Classes\ClasspageStudio.Slide\shell\edit';
+  if RegQueryStringValue(HKCU, EditKey, '', OldLabel) and (OldLabel = '用课页 Studio 编辑') and
+     RegQueryStringValue(HKCU, EditKey + '\command', '', OldCommand) and
+     (CompareText(OldCommand, ExpandConstant('"{app}\ClasspageStudio.exe" "%1"')) = 0) then begin
+    RegDeleteValue(HKCU, EditKey + '\command', '');
+    RegDeleteKeyIfEmpty(HKCU, EditKey + '\command');
+    RegDeleteValue(HKCU, EditKey, '');
+    RegDeleteKeyIfEmpty(HKCU, EditKey);
+  end;
   Hosts := '';
   if WizardIsTaskSelected('codex') then Hosts := Hosts + ' codex';
   if WizardIsTaskSelected('dsh') then Hosts := Hosts + ' dsh';
@@ -139,6 +159,14 @@ begin
   end;
 end;
 
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var Owner: String;
+begin
+  if CurUninstallStep = usUninstall then
+    if RegQueryStringValue(HKCU, 'Software\Classes\.htmlppt', '', Owner) and (Owner = 'ClasspageStudio.Slide') then
+      RegDeleteValue(HKCU, 'Software\Classes\.htmlppt', '');
+end;
+
 function GetCustomSetupExitCode: Integer;
 begin
   if AgentFailure then Result := 3 else Result := 0;
@@ -146,6 +174,6 @@ end;
 
 [Messages]
 WelcomeLabel1=安装课页 Studio
-WelcomeLabel2=安装程序将检查运行环境，按需联网补装，然后安装操作台和播放器。请先关闭正在运行的课页 Studio。
+WelcomeLabel2=安装程序将检查运行环境，按需联网补装，然后安装课页 Studio。请先关闭正在运行的课页 Studio。
 SelectTasksLabel2=选择需要接入的 Agent。配置生效后，在 Studio 中生成配对提示词并粘贴到目标聊天。
 FinishedLabel=课页 Studio 已安装。请在所选 Agent 中重新加载工具；若未显示，可正常退出并重新打开该 Agent。WorkBuddy 首次接入请在自定义连接器中信任 classpage。

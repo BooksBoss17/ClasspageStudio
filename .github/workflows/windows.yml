@@ -104,14 +104,7 @@ jobs:
           $checksum = Join-Path $release 'SHA256SUMS.txt'
           $digest = (Get-FileHash -LiteralPath $asset).Hash.ToLowerInvariant()
           "$digest  $file" | Set-Content -LiteralPath $checksum -Encoding ascii
-          $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
-          @(
-            '课页 Studio 独立开源版，项目自有代码采用 AGPL-3.0-only。'
-            ''
-            '包含 Windows x64 操作台、离线 HTML 课件播放器和 14 项独立 MCP 工具。'
-            'Windows 安装包通过自动安装验收，含项目及第三方许可。PPT/PPTX 导入需本机 WPS 演示。'
-            '使用 SHA256SUMS.txt 核对安装包。'
-          ) | Set-Content -LiteralPath $notes -Encoding utf8
+          $notes = Resolve-Path RELEASE_NOTES.md
           $releases = gh api "repos/$env:GH_REPO/releases?per_page=100" | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $current = $releases | Where-Object {$_.tag_name -eq $tag}

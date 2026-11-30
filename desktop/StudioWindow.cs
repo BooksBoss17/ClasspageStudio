@@ -18,7 +18,7 @@ internal sealed class StudioWindow : Form
     private readonly Label loading = new Label();
     private CoreWebView2Environment environment;
     private StudioWindow presentation;
-    private bool loaded, canClose;
+    private bool loaded, canClose, presenterReady;
     private TaskCompletionSource<bool> pendingSave;
     private string currentDeck;
     private readonly string route;
@@ -46,7 +46,7 @@ internal sealed class StudioWindow : Form
             KeyPreview = true;
             KeyDown += EscapePlayer;
             web.KeyDown += EscapePlayer;
-            EnterFullscreen();
+            EnterFullscreen(Screen.FromControl(editor ?? this));
         }
         else WindowState = FormWindowState.Maximized;
     }
@@ -67,11 +67,8 @@ internal sealed class StudioWindow : Form
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
-    private void EnterFullscreen()
+    private void EnterFullscreen(Screen screen)
     {
-        var screen = editor == null ? Screen.FromControl(this) : Screen.FromControl(editor);
-        if (editor != null)
-            screen = Screen.AllScreens.FirstOrDefault(s => s.DeviceName != screen.DeviceName) ?? screen;
         WindowState = FormWindowState.Normal;
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
@@ -123,6 +120,7 @@ internal sealed class StudioWindow : Form
         var address = new UriBuilder(backend.Origin);
         address.Path = route;
         address.Query = (player ? (editor == null ? "" : "editor&") : "desktop&") +
+            (player && Screen.AllScreens.Length > 1 ? "multiscreen&" : "") +
             "deck=" + Uri.EscapeDataString(deck ?? "") + "&slide=" + Uri.EscapeDataString(slide ?? "");
         core.Navigate(address.Uri.AbsoluteUri);
     }
@@ -139,7 +137,9 @@ internal sealed class StudioWindow : Form
                     FileName = Path.GetFileName(e.ResultFilePath),
                     Title = "导出课件",
                     Filter = e.ResultFilePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
-                        ? "课件包 (*.zip)|*.zip" : "离线 HTML (*.html)|*.html",
+                        ? "课件包 (*.zip)|*.zip"
+                        : e.ResultFilePath.EndsWith(".htmlppt", StringComparison.OrdinalIgnoreCase)
+                            ? "课页幻灯片 (*.htmlppt)|*.htmlppt" : "离线 HTML (*.html)|*.html",
                     OverwritePrompt = true
                 }) {
                     if (dialog.ShowDialog(this) == DialogResult.OK) e.ResultFilePath = dialog.FileName;
@@ -177,7 +177,11 @@ internal sealed class StudioWindow : Form
             }
             Match request = Regex.Match(msg, "^present:([0-9a-f]{32}):([a-zA-Z0-9_-]{1,80})$");
             if (!request.Success) return;
-            if (presentation != null) { presentation.Activate(); return; }
+            if (presentation != null) {
+                presentation.EnterFullscreen(Screen.FromControl(this));
+                presentation.Activate();
+                return;
+            }
             var child = new StudioWindow(backend,true,this);
             presentation = child;
             child.FormClosed += delegate { presentation=null; if (!IsDisposed) { Activate(); web.Focus(); } };
@@ -186,19 +190,28 @@ internal sealed class StudioWindow : Form
             catch (Exception ex) { if (!child.IsDisposed) { Program.Alert(ex.Message); child.Close(); } }
             return;
         }
-        if (msg == "exit") BeginInvoke(new Action(Close));
+        if (msg == "presenter-ready") presenterReady = true;
+        else if (msg == "exit") { canClose = true; BeginInvoke(new Action(Close)); }
         else if (msg == "fullscreen") {
             if (FormBorderStyle == FormBorderStyle.None) {
                 var area=Screen.FromControl(this).WorkingArea;
                 FormBorderStyle = FormBorderStyle.Sizable;
                 Bounds=new Rectangle(area.X+area.Width/8,area.Y+area.Height/8,area.Width*3/4,area.Height*3/4);
-            } else EnterFullscreen();
+            } else EnterFullscreen(Screen.FromControl(this));
+        } else if (msg == "next-screen") {
+            var screens = Screen.AllScreens;
+            if (screens.Length > 1) {
+                var current = Screen.FromControl(this);
+                int index = Array.FindIndex(screens, s => s.DeviceName == current.DeviceName);
+                EnterFullscreen(screens[(index + 1) % screens.Length]);
+            }
         } else if (editor != null) {
             Match feedback = Regex.Match(msg,"^feedback:([0-9a-f]{32}):([a-zA-Z0-9_-]{1,80}):([0-9]{1,8})$");
             if (feedback.Success && feedback.Groups[1].Value == currentDeck) {
                 editor.web.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {
                     type="feedback",deck=currentDeck,slide=feedback.Groups[2].Value,step=Int32.Parse(feedback.Groups[3].Value)
                 }));
+                canClose = true;
                 Close();
             }
         }
@@ -207,7 +220,21 @@ internal sealed class StudioWindow : Form
     protected override async void OnFormClosing(FormClosingEventArgs e)
     {
         base.OnFormClosing(e);
-        if (e.Cancel || player || !loaded || canClose || e.CloseReason == CloseReason.WindowsShutDown) return;
+        if (e.Cancel || canClose || e.CloseReason == CloseReason.WindowsShutDown) return;
+        if (player) {
+            if (presenterReady && !web.IsDisposed) {
+                e.Cancel = true;
+                web.CoreWebView2.PostWebMessageAsString("request-exit");
+            }
+            return;
+        }
+        if (presentation != null && !presentation.IsDisposed) {
+            e.Cancel = true;
+            presentation.Activate();
+            presentation.Close();
+            return;
+        }
+        if (!loaded) return;
         e.Cancel=true;
         if (pendingSave != null) return;
         pendingSave=new TaskCompletionSource<bool>();

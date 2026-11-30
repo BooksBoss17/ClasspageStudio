@@ -10,3 +10,8 @@ dist/
 *.dll
 *.nupkg
 *.log
+
+site/downloads/
+site/release.js
+.classpage-site-sync.lock
+.classpage-release-*/

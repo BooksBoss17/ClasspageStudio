@@ -46,7 +46,7 @@ function workspaceURL(id) {
 // UI open reuses a working copy. Explicit programmatic imports can still create a new deck.
 async function openWorkspaceFile(file) {
   const headers = { "X-Studio-Open": "1" };
-  if (/\.html$/i.test(file.name))
+  if (/\.(html|htmlppt)$/i.test(file.name))
     return api(
       "/api/import-html",
       { name: file.name, html: await file.text() },

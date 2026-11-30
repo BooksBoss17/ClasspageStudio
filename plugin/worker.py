@@ -24,7 +24,7 @@ def execute(request):
         return resolved
     if name == "import":
         src = allowed(workspace / args["path"], roots)
-        if src.suffix.lower() == ".html":
+        if src.suffix.lower() in {".html", ".htmlppt"}:
             images = allowed(src.parent / "images", roots)
             for asset in images.glob("[0-9]*.png"):
                 allowed(asset, roots)

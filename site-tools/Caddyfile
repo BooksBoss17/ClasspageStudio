@@ -1,0 +1,7 @@
+classpagestudio.cn {
+	root * /srv/classpage/site
+	encode zstd gzip
+	header /downloads/* Cache-Control "public, max-age=31536000, immutable"
+	header /release.js Cache-Control "no-cache"
+	file_server
+}

@@ -283,7 +283,7 @@ async function library() {
       );
       input.focus();
     }),
-    button("导入 PPT / HTML", () => $("file").click()),
+    button("导入 PPT / HTMLPPT / HTML", () => $("file").click()),
     button("打开旧课件目录", () => $("oldfolder").click()),
   );
   body.append(actions);
@@ -329,10 +329,10 @@ $("oldfolder").onchange = async (e) => {
   try {
     const files = Array.from(e.target.files),
       html = files.filter((f) =>
-        /^[^/]+\/[^/]+\.html$/i.test(f.webkitRelativePath),
+        /^[^/]+\/[^/]+\.(html|htmlppt)$/i.test(f.webkitRelativePath),
       );
     if (html.length !== 1)
-      throw Error("请选择包含一份 HTML 与 images 的课件目录");
+      throw Error("请选择包含一份 HTML 或 HTMLPPT 与 images 的课件目录");
     const images = {};
     for (const f of files.filter((f) =>
       /\/images\/\d+\.png$/i.test(f.webkitRelativePath),
@@ -645,9 +645,23 @@ function coord(ev) {
 }
 $("canvas").onpointerdown = (e) => {
   if (e.button !== 0 || drag) return;
-  const at = coord(e),
-    box = e.target.closest("[data-object]"),
-    id = box?.dataset.object;
+  const at = coord(e);
+  let box = e.target.closest("[data-object]");
+  if (box?.classList.contains("ink-object")) {
+    // Transparent parts of a stroke's rectangular bounds do not hide other objects.
+    const candidates = document.elementsFromPoint(e.clientX,e.clientY)
+      .filter(n=>n.matches("#canvas > .layer[data-object]"));
+    box = candidates.find(node => {
+      if (!node.classList.contains("ink-object")) return true;
+      const object = obj(node.dataset.object), bounds = node.getBoundingClientRect();
+      if (selected.includes(node.dataset.object) && e.clientX > bounds.right-10 && e.clientY > bounds.bottom-10) return true;
+      const p = inkMatrix(object).inverse().transformPoint({x:at[0],y:at[1]});
+      const [x,y,w,h] = object.ink.view, c = node.querySelector("canvas");
+      const px = Math.floor((p.x-x)*c.width/w), py = Math.floor((p.y-y)*c.height/h);
+      return c.getContext("2d").getImageData(px-1,py-1,3,3).data.some((v,i)=>i%4===3 && v>0);
+    });
+  }
+  const id = box?.dataset.object;
   if (tool === "region") {
     region = [at[0], at[1], 0, 0];
     drag = { kind: "region", at, base: S.revision };
@@ -1137,6 +1151,14 @@ function panel() {
       ),
       b,
     );
+  const penSize = (value, base) => {
+    if (!Number.isFinite(value) || value <= 0 || value > 1000) return toast("笔画粗细范围为 0 至 1000（不含 0）");
+    const [x,y,w,h] = o.ink.view, extra = Math.max(0, value-o.size);
+    const dw = extra*o.w/w, dh = extra*o.h/h;
+    const updated = {...o,size:value,x:o.x-dw/2,y:o.y-dh/2,w:o.w+dw,h:o.h+dh,
+      ink:{...o.ink,view:[x-extra/2,y-extra/2,w+extra,h+extra]}};
+    return edit([set(["slides",originalPage,"elements",id],updated)],base);
+  };
   if (selected.length === 1) {
     field(a, "名称", o.name, (v, b) => props("name", v, b));
     if (o.type === "component") {
@@ -1198,7 +1220,7 @@ function panel() {
             b,
           ),
       );
-    } else if (!["image", "video", "audio"].includes(o.type)) {
+    } else if (!["image", "video", "audio", "ink"].includes(o.type)) {
       const f = field(
         a,
         o.type === "table"
@@ -1222,13 +1244,18 @@ function panel() {
     w: "宽度",
     h: "高度",
     rotation: "旋转 °",
-    size: "字号",
+    size: o.type === "ink" ? "笔画粗细" : "字号",
   }))
-    field(g, label, o[k], (v, b) => props(k, v, b), "number");
+    field(g, label, o[k], (v, b) => k === "size" && o.type === "ink" && selected.length === 1
+      ? penSize(v,b) : props(k, v, b), "number");
   const s = section(body, "外观"),
     grid = nodes("div", "", "fieldgrid");
   s.append(grid);
-  field(grid, "文字颜色", o.color, (v, b) => props("color", v, b), "color");
+  field(grid, o.type === "ink" ? "笔画颜色" : "文字颜色", o.color, (v, b) => props("color", v, b), "color");
+  if (o.type === "ink" && selected.length === 1) {
+    s.append(button("删除笔画", removeObjects));
+    return;
+  }
   field(
     grid,
     "填充",
@@ -2286,8 +2313,9 @@ $("undo").onclick = () => command("undo");
 $("redo").onclick = () => command("redo");
 $("export").onclick = () => {
   const body = openDialog("导出课件");
-  for (const [url, label] of [
-    ["export", "同名 HTML · 离线放映与重新编辑"],
+  for (const [url, label, query = ""] of [
+    ["export", "课页幻灯片（.htmlppt）· 双击进入 Studio 编辑", "?format=htmlppt"],
+    ["export", "同名 HTML · 浏览器离线放映"],
     ["package", "课件包 ZIP · HTML 和逐页图片"],
   ])
     body.append(
@@ -2295,7 +2323,7 @@ $("export").onclick = () => {
         label,
         () => {
           const a = document.createElement("a");
-          a.href = "/api/" + url + "/" + docId;
+          a.href = "/api/" + url + "/" + docId + query;
           a.download = "";
           a.click();
           $("dialog").close();
@@ -2481,8 +2509,13 @@ async function present(fromStart = false) {
   }
   const wrap = $("presentation");
   wrap.hidden = false;
+  const base = S.revision;
   stopPlay = Classpage.play(S.deck, source, $("stage"), $("controls"), {
     page: S.deck.order.indexOf(id),
+    saveInk: async (edits,request) => {
+      await api("/api/presentation-ink/" + docId, {base, edits, request});
+      await refresh(true);
+    },
     close: closeShow,
     feedback: (id, n) => {
       closeShow();

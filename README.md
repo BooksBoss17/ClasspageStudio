@@ -6,11 +6,15 @@ Windows x64 安装包和 SHA-256 校验文件见 [GitHub Releases](https://githu
 
 本机 HTML 课件工作台。教师和 agent 可以同时编辑同一份文稿，按对象、页码或放映步骤留下意见。导出的同名 HTML 内嵌课件数据、播放器与素材，可在浏览器离线放映，也可重新导入编辑。
 
+官网页面及部署说明见 [site/](site/) 与 [site-tools/](site-tools/README.md)。
+
 ## 使用
+
+双击课页幻灯片（`.htmlppt`）即可进入课页 Studio 编辑器。点“放映”从当前页全屏播放，按 Esc 返回编辑器。分享给浏览器用户时，可在“导出”中选择 HTML。
 
 Windows x64 安装版会先检测 .NET Framework 4.8 与 WebView2 Runtime，缺少时使用微软联网安装组件补装。应用安装在当前用户的 `%LOCALAPPDATA%\Programs\ClasspageStudio`，数据默认存入 `%LOCALAPPDATA%\ClasspageStudio`。安装时可勾选本机已检测到的 Codex、DeepSeek Harness 桌面版和 WorkBuddy。首次使用 Agent 时刷新工具清单，WorkBuddy 在“自定义连接器”中信任 classpage，然后把操作台生成的配对提示词粘贴到目标聊天。后装 Agent 时可再次运行安装程序勾选接入。
 
-Windows x64 桌面便携包提供 `ClasspageStudio.exe` 操作台和 `ClasspagePlayer.exe` 播放器。前者支持编辑与独立全屏放映，后者可直接选择课页 HTML。桌面版使用系统 WebView2，并随包附带私有 Python。[桌面版使用与构建](desktop/README.md)
+Windows x64 桌面便携包通过 `ClasspageStudio.exe` 进入主页、编辑课件和全屏放映。桌面版使用系统 WebView2，并随包附带私有 Python。[桌面版使用与构建](desktop/README.md)
 
 Windows 上安装 Python 3.11 或更新版本，双击 `Studio.cmd`。不指定文件时，浏览器和 Windows 操作台都会进入主页。主页显示真实打开过的文稿，按上次打开顺序排列，支持首屏预览、按名称搜索和卡片／列表切换。此前已有的文稿可在“全部课件”找到。在编辑器中点击左上角品牌返回主页，顶部“打开”（Ctrl+O）进入课件库，可新建或导入 PPT、PPTX 和 Studio HTML。也可将文件拖到启动器。WPS 原件导入需要本机 WPS 演示已注册 COM；网页编辑与离线放映使用浏览器。核心运行时使用 Python 标准库。
 
@@ -23,6 +27,8 @@ Windows 上安装 Python 3.11 或更新版本，双击 `Studio.cmd`。不指定�
 - “插入对象”提供折射实验、三维地球和自定义 HTML 演示。静态编辑时可移动和缩放对象，在设计面板改参数，展开面板编辑组件源码。进入放映即可操作组件。给组件添加“互动演示”动作，即可从课件时间线触发播放、暂停或复位。
 - “导出”提供单文件及课件包两种格式。ZIP 内每份课件独占一个目录，包括同名 HTML 与 `images/001.png` 等图片。导入页保存 WPS 参考图，原创页随包生成编辑态截图。制作包和后台视觉截图需要 Chrome 或 Edge。
 - 放映时，控制条默认收起。点底部小箭头可展开或收起控制条。滚轮向下进入下一步，向上返回上一步。备注和组件中的滚动区域可继续滚动。
+- 展开底栏，点“画笔”书写。旁边的小箭头可选颜色，点“细、中、粗”切换线宽，或用滑杆微调。“擦除”旁的小箭头可选像素擦除或按笔画擦除，并调整擦除直径。鼠标圆圈显示作用范围。再点一次当前工具恢复点按翻页。
+- 有笔迹变更时，点“退出”或按 Esc 可选择保存、放弃或继续放映。从编辑器放映时保存到课件库；独立播放器保存到打开的课件文件。再次放映可继续擦除。编辑器支持逐笔选中、拖动、拖右下角缩放、修改颜色与粗细或删除。浏览器中打开新版离线 HTML 时，使用底栏“退出”保存为带批注的 HTML 副本。
 - 数据库默认在 `%LOCALAPPDATA%/ClasspageStudio/studio.sqlite`。以 `python -X utf8 studio.py --home <目录>` 指定其他工作区；加 `--no-browser` 可仅启动后端。关闭启动终端或按 Ctrl+C 结束服务。
 
 ## Agent 接入

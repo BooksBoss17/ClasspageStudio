@@ -1,8 +1,12 @@
 # classpage/1
 
+`.htmlppt` 与 `.html` 共用同一种 UTF-8 单文件 HTML 结构。安装版可关联 `.htmlppt`，浏览器离线放映可使用 `.html` 后缀。
+
 HTML 以 application/json 脚本 classpage-data 保存 deck 和 assets。标题、原始文本、演讲备注和主序列在此处可直接提取。编辑器只解析该数据，导入现有 HTML 时不会运行其中的脚本。已发布的静态课件可通过对应图片目录迁移。
 
 ## 页面与对象
+
+放映笔迹作为独立的 `ink` 对象保存在页面的 elements 和 order 中。通用位置、宽高、旋转、color 与 size 描述其版式和画笔外观。ink.view 记录采样坐标中的原始边界，ink.points 保存平滑曲线的点，ink.masks 保存局部擦除的轨迹、直径及其到采样坐标的仿射变换。重新编辑和缩放保留采样及擦除信息。
 
 文稿用 width、height 表示同一个逻辑画布上的单位。slides 是稳定页 ID 到页面的映射；order 表示页序。每页同样具有 elements 映射和 order，数组从底层到顶层。reference 是 WPS 全页 PNG 的 SHA256，backdrop 是独立背景。对象的 x、y、w、h 为编辑画布中的包围框，rotation 为顺时针角度。对象可以包含 asset、poster、Unicode 文本、字号及样式。导入对象的 original 记录初始样式，用于判断是否沿用原生外观。资源通过内容哈希去重。表格的换行分行，Tab 分列；图表使用名称与数值两列。
 

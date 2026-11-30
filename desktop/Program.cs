@@ -26,37 +26,22 @@ internal static class Program
     {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-#if PLAYER
-        bool player = true;
-#else
-        bool player = false;
-#endif
         string scratch = Path.Combine(Path.GetTempPath(), "Classpage-" + Guid.NewGuid().ToString("N"));
         using (var backend = new Backend()) {
             try {
                 CoreWebView2Environment.GetAvailableBrowserVersionString(null);
-                if (!player) {
-                    try { RetryPendingAgentSetup(); }
-                    catch (Exception ex) { System.Diagnostics.Trace.WriteLine(ex.Message); }
-                }
+                try { RetryPendingAgentSetup(); }
+                catch (Exception ex) { System.Diagnostics.Trace.WriteLine(ex.Message); }
                 if (args.Length > 1) throw new ArgumentException("每次可打开一份课件。");
                 string file = args.Length > 0 ? Path.GetFullPath(args[0]) : null;
-                if (player && file == null) {
-                    using (var picker = new OpenFileDialog { Title="选择要放映的课件", Filter="课页 HTML 课件 (*.html)|*.html" }) {
-                        if (picker.ShowDialog() != DialogResult.OK) return;
-                        file = picker.FileName;
-                    }
-                }
                 if (file != null && !File.Exists(file)) throw new FileNotFoundException("找不到选定课件。", file);
-                if (player && !String.Equals(Path.GetExtension(file), ".html", StringComparison.OrdinalIgnoreCase))
-                    throw new ArgumentException("播放器支持课页 HTML。请在操作台中导入 PPT 或 PPTX。");
                 Directory.CreateDirectory(scratch);
                 string home = Environment.GetEnvironmentVariable("CLASSPAGE_STUDIO_HOME");
                 if (String.IsNullOrEmpty(home)) home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClasspageStudio");
-                using (var window = new StudioWindow(backend, player, null)) {
+                using (var window = new StudioWindow(backend, false, null)) {
                     window.Shown += async delegate {
                         try {
-                            await backend.Start(player ? Path.Combine(scratch,"playback") : home, file);
+                            await backend.Start(home, file);
                             if (window.IsDisposed) return;
                             var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(scratch,"webview"));
                             if (!window.IsDisposed) await window.LoadPage(env, backend.Deck, null);
