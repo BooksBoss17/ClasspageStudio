@@ -3,14 +3,6 @@ __pycache__/
 *.sqlite*
 session.json
 node_modules/
-
-build/
-dist/
-*.exe
-*.dll
-*.nupkg
-*.log
-
 site/downloads/
 site/release.js
 .classpage-site-sync.lock

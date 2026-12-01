@@ -142,14 +142,21 @@ const set = (path, value) => ({ path, value }),
   del = (path) => ({ path, remove: true });
 const pp = (...path) => ["slides", pageId, ...path],
   ep = (id, ...path) => pp("elements", id, ...path);
+let openedRevision = 0;
+function startHistory(state) {
+  openedRevision = state.revision;
+  state.canUndo = state.canRedo = false;
+}
 async function refresh(force = false, opening = false) {
   const key = docId,
     ticket = ++refreshTicket,
-    cur = opening ? await api("/api/open/" + key, {}) : await api("/api/state/" + key);
+    cur = opening ? await api("/api/open/" + key, {}) : await api("/api/state/" + key+"?since="+openedRevision);
   if (key !== docId || ticket !== refreshTicket) return;
-  if (!force && S && cur.revision <= S.revision) return;
+  if (opening) startHistory(cur);
+  else if (!force && S && cur.revision <= S.revision) return;
   const previous = S;
   S = cur;
+  if (historyRevision !== null && historyRevision !== cur.revision && historyPanel.matches(":popover-open")) historyPanel.hidePopover();
   if (!S.deck.slides[pageId]) pageId = S.deck.order[0];
   selected = selected.filter((id) => obj(id));
   render(!force);
@@ -175,6 +182,7 @@ let writes = Promise.resolve();
 const failedWrites = new Set();
 function command(op, opts = {}, base = S.revision) {
   const key = docId;
+  if (["history","undo","redo"].includes(op)) opts = {...opts,since:openedRevision};
   const result = writes.then(() => commandNow(key, op, opts, base));
   writes = result.catch(() => false);
   return result;
@@ -194,6 +202,11 @@ async function commandNow(key, op, opts, base) {
     if (docId === key) await refresh(true);
     return true;
   } catch (e) {
+    if (["history","undo","redo"].includes(op)) {
+      if (docId === key) await refresh(true).catch(() => {});
+      toast(e.message);
+      return false;
+    }
     failedWrites.add(key);
     if (docId === key) {
       $("saved").textContent = "修改未保存";
@@ -242,11 +255,13 @@ async function edit(edits, base) {
 }
 let openingTicket = 0;
 async function openDeck(id) {
+  if (historyPanel.matches(":popover-open")) historyPanel.hidePopover();
   const ticket = ++openingTicket;
   const state = await api("/api/open/" + id, {});
   if (ticket !== openingTicket) return;
   ++refreshTicket;
   docId = id;
+  startHistory(state);
   S = state;
   pageId = S.deck.order[0];
   selected = [];
@@ -261,13 +276,13 @@ async function openDeck(id) {
   if ($("dialog").open) $("dialog").close();
 }
 async function library() {
-  const body = openDialog("课件库"),
+  const body = openDialog("幻灯片库"),
     actions = nodes("div", "", "buttonline");
   actions.append(
     button("＋ 新建", () => {
-      const root = openDialog("新建课件"),
+      const root = openDialog("新建幻灯片"),
         input = nodes("input");
-      input.placeholder = "课件名称";
+      input.placeholder = "幻灯片名称";
       root.append(
         input,
         button(
@@ -284,18 +299,18 @@ async function library() {
       input.focus();
     }),
     button("导入 PPT / HTMLPPT / HTML", () => $("file").click()),
-    button("打开旧课件目录", () => $("oldfolder").click()),
+    button("打开旧幻灯片目录", () => $("oldfolder").click()),
   );
   body.append(actions);
   const list = nodes("div", "", "importlist");
   body.append(list);
-  for (const d of await api("/api/library")) {
+  for (const d of (await api("/api/home")).filter(item => !item.hidden)) {
     const b = button(d.title, () => openDeck(d.id), "deck-row");
     b.append(nodes("small", d.pages + " 页"));
     list.append(b);
   }
 }
-$("library").onclick = (e) => {
+$("returnHome").onclick = $("library").onclick = (e) => {
   e.preventDefault();
   finishEdits().then(saved => {
     if (saved) location.assign(workspaceURL());
@@ -310,7 +325,7 @@ $("file").onchange = async (e) => {
     $("saved").textContent = "正在导入…";
     const res = await openWorkspaceFile(file);
     await openDeck(res.id);
-    toast("课件已导入");
+    toast("幻灯片已导入");
   } catch (err) {
     toast(err.message);
   } finally {
@@ -332,7 +347,7 @@ $("oldfolder").onchange = async (e) => {
         /^[^/]+\/[^/]+\.(html|htmlppt)$/i.test(f.webkitRelativePath),
       );
     if (html.length !== 1)
-      throw Error("请选择包含一份 HTML 或 HTMLPPT 与 images 的课件目录");
+      throw Error("请选择包含一份 HTML 或 HTMLPPT 与 images 的幻灯片目录");
     const images = {};
     for (const f of files.filter((f) =>
       /\/images\/\d+\.png$/i.test(f.webkitRelativePath),
@@ -391,6 +406,7 @@ function visualKey(page) {
       page.elements,
       page.background,
       page.backdrop,
+      page.webPage,
     ]);
     visualKeys.set(page, key);
   }
@@ -402,7 +418,7 @@ let mountedPage = null,
 let canvasStamp = null;
 function render(preserveFocus = false) {
   $("docname").textContent = S.deck.title;
-  $("docname").title = S.deck.title + " · 课件库";
+  $("docname").title = S.deck.title + " · 幻灯片库";
   document.title = S.deck.title + " · 可页";
   $("saved").textContent = failedWrites.has(docId) ? "修改未保存" : "● 已保存";
   $("undo").disabled = !S.canUndo;
@@ -414,7 +430,7 @@ function render(preserveFocus = false) {
     " / " +
     S.deck.order.length;
   $("pagelabel").textContent = slide().title;
-  $("dimensions").textContent = S.deck.width + " × " + S.deck.height;
+  if (!slide().webPage) $("dimensions").textContent = S.deck.width + " × " + S.deck.height;
   $("pending").textContent =
     S.feedback.filter((f) => f.state === "pending").length || "";
   const focused = document.activeElement;
@@ -533,6 +549,7 @@ $("thumbs").addEventListener("keydown", (e) => {
 function resize() {
   if (!S) return;
   scale = Classpage.fit($("canvas"), $("holder"), S.deck);
+  if (slide().webPage) $("dimensions").textContent = "网页 · "+$("holder").clientWidth+" × "+$("holder").clientHeight;
   $("zoom").textContent = Math.round(scale * 100) + "%";
 }
 function selectionPaint() {
@@ -555,7 +572,7 @@ function paint() {
     mountedPage !== pageId &&
     canvasStamp &&
     canvas.childElementCount <= 250 &&
-    !canvas.querySelector("video,audio")
+    !canvas.querySelector("video,audio,.web-page-frame")
   ) {
     const fragment = document.createDocumentFragment();
     for (const layer of Array.from(canvas.children)) {
@@ -574,7 +591,7 @@ function paint() {
   if (cached && cached.stamp === stamp) {
     Classpage.styleCanvas(canvas, S.deck, slide(), source);
     canvas.replaceChildren(cached.fragment);
-  } else Classpage.mount(canvas, S.deck, slide(), source);
+  } else Classpage.mount(canvas, S.deck, slide(), source, false, false, true);
   mountedDoc = docId;
   canvasStamp = stamp;
   mountedPage = pageId;
@@ -587,10 +604,8 @@ function paint() {
   }
   if (region) marquee(region);
   const size = S.deck.width + "/" + S.deck.height;
-  if (canvasSize !== size) {
-    canvasSize = size;
-    resize();
-  }
+  canvasSize = size;
+  resize();
 }
 function marquee(r) {
   const m = nodes("div", "", "marquee");
@@ -633,8 +648,10 @@ function setTool(t) {
   $("regionTool").classList.toggle("chosen", t === "region");
 }
 $("selectTool").onclick = () => setTool("select");
-$("regionTool").onclick = () =>
-  setTool(tool === "region" ? "select" : "region");
+$("regionTool").onclick = () => setTool("region");
+$("holder").oncontextmenu = event => {
+  if (tool === "region" && !event.target.closest("input,textarea")) event.preventDefault();
+};
 $("compare").onclick = () => {
   reference = !reference;
   render();
@@ -643,8 +660,10 @@ function coord(ev) {
   const r = $("canvas").getBoundingClientRect();
   return [(ev.clientX - r.left) / scale, (ev.clientY - r.top) / scale];
 }
-$("canvas").onpointerdown = (e) => {
-  if (e.button !== 0 || drag) return;
+$("holder").onpointerdown = (e) => {
+  const right = tool === "region" && e.button === 2;
+  if (!S || (!right && e.button !== 0) || drag || e.target.closest("input,textarea")) return;
+  if (document.activeElement?.matches(".formula-entry")) document.activeElement.blur();
   const at = coord(e);
   let box = e.target.closest("[data-object]");
   if (box?.classList.contains("ink-object")) {
@@ -662,7 +681,7 @@ $("canvas").onpointerdown = (e) => {
     });
   }
   const id = box?.dataset.object;
-  if (tool === "region") {
+  if (right || ((!id || reference) && (tool === "select" || e.pointerType === "touch"))) {
     region = [at[0], at[1], 0, 0];
     drag = { kind: "region", at, base: S.revision };
     paint();
@@ -732,10 +751,11 @@ function edges(o) {
   return { x: [cx - w / 2, cx, cx + w / 2], y: [cy - h / 2, cy, cy + h / 2] };
 }
 function guideGeometry(ids) {
+  const height = slide().webPage ? parseFloat($("canvas").style.height) : S.deck.height;
   const active = new Set(ids),
     fixed = {
       x: [0, S.deck.width / 2, S.deck.width],
-      y: [0, S.deck.height / 2, S.deck.height],
+      y: [0, height / 2, height],
     };
   const moving = { x: [], y: [] };
   for (const id of slide().order) {
@@ -784,12 +804,10 @@ function flushPointer() {
     y = (clientY - d.rect.top) / d.scale;
   const [a, b] = d.at;
   if (d.kind === "region") {
-    region = [
-      Math.min(a, x),
-      Math.min(b, y),
-      Math.abs(x - a),
-      Math.abs(y - b),
-    ].map(Math.round);
+    const clip = (v, limit) => Math.round(Math.max(0,Math.min(v,limit)));
+    const height = d.rect.height/d.scale;
+    const left = clip(Math.min(a,x),S.deck.width), top = clip(Math.min(b,y),height);
+    region = [left, top, clip(Math.max(a,x),S.deck.width)-left, clip(Math.max(b,y),height)-top];
     Object.assign(d.marquee.style, {
       left: region[0] + "px",
       top: region[1] + "px",
@@ -835,21 +853,13 @@ $("canvas").onpointerup = (e) => {
   const d = drag;
   stopPointer();
   if (d.kind === "region") {
+    if (Math.max(region[2], region[3]) * d.scale < 4) { choose([]); return; }
     selected = slide().order.filter((k) => {
-      const o = obj(k);
-      return (
-        o.x < region[0] + region[2] &&
-        o.x + o.w > region[0] &&
-        o.y < region[1] + region[3] &&
-        o.y + o.h > region[1]
-      );
+      const bounds = edges(obj(k));
+      return bounds.x[0] < region[0]+region[2] && bounds.x[2] > region[0] &&
+        bounds.y[0] < region[1]+region[3] && bounds.y[2] > region[1];
     });
-    dockView = "chat";
-    dockOpen = true;
-    setTool("select");
-    focusCanvas(false);
     render();
-    $("message")?.focus();
     return;
   }
   if (d.delta.every((v) => !v)) return;
@@ -877,7 +887,40 @@ const canvasText = () => {
   selectInspector("design", true);
   $("objectText")?.focus();
 };
-$("canvas").ondblclick = canvasText;
+function startFormulaEntry(id) {
+  const box = $("canvas").querySelector('[data-object="'+id+'"]');
+  if (!box || box.querySelector(".formula-entry")) return;
+  const input = nodes("input","","formula-entry"), source = obj(id).text;
+  const path = ep(id,"text"), base = S.revision;
+  input.value = source;
+  input.placeholder = "在此处键入公式";
+  input.setAttribute("aria-label","输入公式");
+  input.title = "可输入 a/b、(a+b)/(c+d)、x^2 或 x_1；按 Enter 完成";
+  input.style.fontSize = obj(id).size + "px";
+  let cancelled = false;
+  input.onblur = () => {
+    const value = input.value;
+    input.remove();
+    if (!cancelled && value !== source) edit([set(path,value)],base);
+  };
+  input.onkeydown = event => {
+    if (event.isComposing) return;
+    if (event.key === "Enter" || event.key === "Escape") {
+      event.preventDefault();
+      cancelled = event.key === "Escape";
+      input.blur();
+    }
+    if (!event.ctrlKey && !event.metaKey) event.stopPropagation();
+  };
+  box.append(input);
+  input.focus();
+}
+$("canvas").ondblclick = event => {
+  if (event.target.closest("input,textarea")) return;
+  const id = document.elementFromPoint(event.clientX,event.clientY)?.closest("#canvas [data-object]")?.dataset.object;
+  if (id && obj(id)?.type === "formula") startFormulaEntry(id);
+  else canvasText();
+};
 function defaultObject(kind) {
   return {
     type: kind,
@@ -885,8 +928,8 @@ function defaultObject(kind) {
     text:
       {
         text: "输入文字",
-        formula: "v = v₀ + at",
-        table: "物理量\t符号\n速度\tv",
+        formula: "",
+        table: "项目\t数值\n项目一\t",
         chart: "甲\t4\n乙\t7\n丙\t5",
       }[kind] || "",
     x: Math.round(S.deck.width * 0.2),
@@ -920,53 +963,33 @@ async function insert(kind, extra = {}) {
     choose([id]);
 }
 $("textTool").onclick = () => insert("text");
-$("shapeTool").onclick = async () => {
-  const body = openDialog("插入对象");
-  const addComponent = async (template) => {
-    $("dialog").close();
-    await insert("component", {
-      ...template,
-      x: S.deck.width * 0.07,
-      y: S.deck.height * 0.12,
-      w: S.deck.width * 0.86,
-      h: S.deck.height * 0.76,
-    });
-  };
-  for (const template of await api("/api/components")) {
-    body.append(button(template.name, () => addComponent(template), "chip"));
+$("shapeTool").onclick = () => {
+  const body = openDialog("插入");
+  for (const [title, choices] of [
+    ["线条与箭头", [["直线","line"],["右箭头","arrow"],["左箭头","arrow","left-arrow"],["双向箭头","arrow","double-arrow"]]],
+    ["基本形状", [["矩形","rect"],["圆角矩形","rect","rounded"],["椭圆","ellipse"],["三角形","rect","triangle"],
+      ["菱形","rect","diamond"],["平行四边形","rect","parallelogram"],["五角星","rect","star"],["对话气泡","rect","callout"]]],
+    ["内容", [["表格","table"],["公式","formula"]]],
+  ]) {
+    body.append(nodes("h3",title,"insert-heading"));
+    const grid = nodes("div","","insert-grid");
+    for (const [name,kind,shape] of choices) {
+      const entry = button(name, async () => {
+        $("dialog").close();
+        const options = shape ? {name,shape} : {name};
+        if (["triangle","diamond","star"].includes(shape)) options.w = options.h = S.deck.height * 0.24;
+        await insert(kind, options);
+        if (kind === "formula" && selected.length === 1 && obj(selected[0])?.type === "formula")
+          startFormulaEntry(selected[0]);
+      }, "insert-choice");
+      const icon = nodes("span",kind === "formula" ? "ƒ" : kind === "table" ? "▦" : "", "insert-icon");
+      icon.setAttribute("aria-hidden","true");
+      icon.dataset.geometry = shape || kind;
+      entry.prepend(icon);
+      grid.append(entry);
+    }
+    body.append(grid);
   }
-  body.append(
-    button(
-      "自定义 HTML 演示",
-      () =>
-        addComponent({
-          name: "互动演示",
-          html: "<p>互动演示</p>",
-          parameters: {},
-          actions: [],
-        }),
-      "chip",
-    ),
-  );
-  for (const k of [
-    "rect",
-    "ellipse",
-    "line",
-    "arrow",
-    "formula",
-    "table",
-    "chart",
-  ])
-    body.append(
-      button(
-        names[k],
-        async () => {
-          $("dialog").close();
-          await insert(k);
-        },
-        "chip",
-      ),
-    );
 };
 $("mediaTool").onclick = () => $("asset").click();
 $("asset").onchange = async (e) => {
@@ -1099,8 +1122,8 @@ function panel() {
       "",
       transitions,
     );
-    const b = section(body, "课件");
-    field(b, "课件名称", S.deck.title, (v, base) =>
+    const b = section(body, "幻灯片");
+    field(b, "幻灯片名称", S.deck.title, (v, base) =>
       edit([set(["title"], v)], base),
     );
     field(
@@ -1227,7 +1250,7 @@ function panel() {
           ? "表格（Tab 分列）"
           : o.type === "chart"
             ? "数据（名称与数值用 Tab 分隔）"
-            : "内容",
+            : o.type === "formula" ? "公式（如 a/b）" : "内容",
         o.text,
         (v, b) => props("text", v, b),
         "textarea",
@@ -1531,11 +1554,11 @@ $("pairSession").onclick = () => SessionDock.dialog().catch(e=>toast(e.message))
 $("connectAgent").onclick = () =>
   configureAgent().catch((e) => toast(e.message));
 function findText() {
-  const body = openDialog("查找课件内容"),
+  const body = openDialog("查找幻灯片内容"),
     input = nodes("input"),
     list = nodes("div", "", "importlist");
   input.placeholder = "输入文字、公式或对象名称";
-  input.setAttribute("aria-label", "搜索课件");
+  input.setAttribute("aria-label", "搜索幻灯片");
   body.append(input, list);
   const run = () => {
     list.replaceChildren();
@@ -2311,12 +2334,78 @@ $("inspectorClose").onclick = () => {
 narrow.addEventListener("change", () => showInspector(false));
 $("undo").onclick = () => command("undo");
 $("redo").onclick = () => command("redo");
+const historyPanel = $("undoHistory"), historySteps = $("historySteps");
+let historyRequest = 0, historyRevision = null;
+function positionHistory() {
+  const anchor = $("historyToggle").getBoundingClientRect();
+  historyPanel.style.left = Math.max(4,Math.min(anchor.left,innerWidth-historyPanel.offsetWidth-4))+"px";
+  historyPanel.style.top = Math.max(4,Math.min(anchor.bottom+5,innerHeight-historyPanel.offsetHeight-4))+"px";
+}
+async function showHistory() {
+  const ticket = ++historyRequest, key = docId;
+  $("historyCount").textContent = "";
+  historySteps.textContent = "正在读取…";
+  positionHistory();
+  try {
+    if (!await finishEdits()) throw Error("请先处理未保存的修改");
+    const history = await api("/api/history/"+key+"?since="+openedRevision);
+    if (ticket !== historyRequest || !historyPanel.matches(":popover-open") || docId !== key) return;
+    const {position,steps,revision} = history;
+    historyRevision = revision;
+    if (steps.length === 1) {
+      historySteps.textContent = "本次打开后暂无编辑操作";
+      positionHistory();
+      return;
+    }
+    $("historyCount").textContent = "本次编辑";
+    const buttons = steps.map((label,index) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.append(nodes("small",String(index)),nodes("span",label));
+      if (index === position) {
+        b.setAttribute("aria-current","step");
+        b.append(nodes("small","当前"));
+      } else if (index > position) b.append(nodes("small","可恢复"));
+      b.onclick = () => {
+        historyPanel.hidePopover();
+        if (docId === key && index !== position) command("history",{position:index},revision);
+      };
+      return b;
+    });
+    historySteps.replaceChildren(...buttons.reverse());
+    positionHistory();
+    historySteps.querySelector('[aria-current="step"]').focus({preventScroll:true});
+    historySteps.querySelector('[aria-current="step"]').scrollIntoView({block:"nearest"});
+  } catch (error) {
+    if (ticket === historyRequest) historySteps.textContent = error.message;
+  }
+}
+historyPanel.addEventListener("beforetoggle", event => {
+  historyRequest++;
+  historyRevision = null;
+  $("historyCount").textContent = "";
+  historySteps.replaceChildren();
+});
+historyPanel.addEventListener("toggle", event => {
+  if (event.newState === "open") showHistory();
+});
+historyPanel.onkeydown = event => {
+  event.stopPropagation();
+  const direction = {ArrowDown:"nextElementSibling",ArrowUp:"previousElementSibling"}[event.key];
+  if (direction) {
+    event.preventDefault();
+    document.activeElement[direction]?.focus();
+  }
+};
+window.addEventListener("resize", () => {
+  if (historyPanel.matches(":popover-open")) positionHistory();
+});
 $("export").onclick = () => {
-  const body = openDialog("导出课件");
+  const body = openDialog("导出幻灯片");
   for (const [url, label, query = ""] of [
     ["export", "可页幻灯片（.htmlppt）· 双击进入可页编辑", "?format=htmlppt"],
     ["export", "同名 HTML · 浏览器离线放映"],
-    ["package", "课件包 ZIP · HTML 和逐页图片"],
+    ["package", "幻灯片包 ZIP · HTML 和逐页图片"],
   ])
     body.append(
       button(
@@ -2349,14 +2438,104 @@ async function saveCurrent() {
   const ok = await finishEdits();
   if (!ok) return toast("上一次修改未保存，请检查后重试");
   try {
-    await api("/api/revision/" + docId);
+    const browserCopy = !desktop && await browserCopyBinding(docId);
+    let file;
+    if (browserCopy) {
+      const current = await browserCopy.handle.getFile();
+      if (current.lastModified !== browserCopy.modified || current.size !== browserCopy.size)
+        throw Error("副本文件已在外部修改，请另存为新文件");
+      const key=docId, revision=S.revision;
+      const {html} = await api("/api/browser-copy",{id:key,revision,working:true});
+      await writeBrowserCopy(browserCopy.handle,html);
+      const saved = await browserCopy.handle.getFile();
+      browserCopy.modified = saved.lastModified;
+      browserCopy.size = saved.size;
+      await browserCopyBinding(key,browserCopy);
+      const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(html)));
+      const digest = [...bytes].map(n=>n.toString(16).padStart(2,"0")).join("");
+      await api("/api/browser-saved",{id:key,revision,name:saved.name,digest});
+      file = saved.name;
+    } else {
+      const result = await api("/api/save-working",{id:docId,revision:S.revision});
+      file = result.file;
+    }
     $("saved").textContent = "● 已保存";
-    toast("已保存到课件库");
+    toast(file ? "已保存到 " + file : "已保存到幻灯片库");
   } catch (e) {
-    $("saved").textContent = "连接中断";
+    $("saved").textContent = "文件未保存";
     toast(e.message);
   }
 }
+const browserCopies = new Map();
+// Reopening the editor on the same browser origin should retain its granted handle.
+async function browserCopyBinding(key, value) {
+  if (value) browserCopies.set(key,value);
+  else if (browserCopies.has(key)) return browserCopies.get(key);
+  if (!window.indexedDB) return browserCopies.get(key);
+  let db;
+  try {
+    db = await new Promise((resolve,reject) => {
+      const request = indexedDB.open("keye-working-files",1);
+      request.onupgradeneeded = () => request.result.createObjectStore("copies");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    return await new Promise((resolve,reject) => {
+      const tx = db.transaction("copies",value ? "readwrite" : "readonly");
+      const store = tx.objectStore("copies"), op = value ? store.put(value,key) : store.get(key);
+      tx.oncomplete = () => resolve(value || op.result);
+      tx.onabort = () => reject(tx.error);
+    });
+  } catch { return browserCopies.get(key); }
+  finally { db?.close(); }
+}
+async function writeBrowserCopy(handle,blob) {
+  const writer = await handle.createWritable();
+  try { await writer.write(blob); await writer.close(); }
+  catch (error) { await writer.abort().catch(()=>{}); throw error; }
+}
+async function editSavedCopy(source, key, slideId) {
+  if (source !== docId) return;
+  await openDeck(key);
+  if (docId === key && S.deck.slides[slideId]) pickPage(slideId);
+  toast("已切换到副本：" + S.deck.title);
+}
+$("saveAs").onclick = async () => {
+  if (!S || $("saveAs").disabled) return;
+  const source = docId, slideId = pageId;
+  $("saveAs").disabled = true;
+  try {
+    if (!await finishEdits() || docId !== source) throw Error("请先确认当前修改已保存");
+    if (desktop) {
+      const result = await new Promise((resolve,reject) => {
+        const receive = ({data}) => {
+          if (data?.type !== "save-as-done" || data.source !== source) return;
+          desktop.removeEventListener("message",receive);
+          if (data.error) reject(Error(data.error)); else resolve(data.id);
+        };
+        desktop.addEventListener("message",receive);
+        desktop.postMessage("save-as:"+source+":"+S.revision);
+      });
+      if (result) await editSavedCopy(source,result,slideId);
+    } else {
+      if (!window.showSaveFilePicker) throw Error("请使用可页桌面版或支持文件选择器的浏览器另存为");
+      const stem = S.deck.title.replace(/[<>:"/\\|?*\u0000-\u001f]/g,"_").slice(0,100);
+      const handle = await window.showSaveFilePicker({suggestedName:stem+" - 副本.htmlppt",
+        types:[{description:"可页幻灯片",accept:{"text/html":[".htmlppt",".html"]}}]});
+      if (!/\.(htmlppt|html)$/i.test(handle.name)) throw Error("请选择 HTMLPPT 或 HTML 文件");
+      const original = await browserCopyBinding(source);
+      if (original && await original.handle.isSameEntry(handle)) throw Error("请选择其他文件名或位置");
+      const {html} = await api("/api/browser-copy",{id:source,revision:S.revision,title:handle.name.replace(/\.[^.]+$/,"")});
+      await writeBrowserCopy(handle,html);
+      const file = await handle.getFile();
+      const {id} = await api("/api/import-html",{name:handle.name,html},{headers:{"X-Studio-Open":"1"}});
+      await browserCopyBinding(id,{handle,modified:file.lastModified,size:file.size});
+      await editSavedCopy(source,id,slideId);
+    }
+  } catch (error) {
+    if (error.name !== "AbortError") toast(error.message);
+  } finally { $("saveAs").disabled = false; }
+};
 $("save").onclick = saveCurrent;
 $("open").onclick = async () => {
   if (await finishEdits()) library().catch((e) => toast(e.message));
@@ -2400,23 +2579,6 @@ $("settings").onclick = () => {
 const desktop =
   new URLSearchParams(location.search).has("desktop") && window.chrome?.webview;
 
-function originalFilePaths(files) {
-  return new Promise((resolve,reject) => {
-    const id = uuid();
-    function finish(error, paths) {
-      clearTimeout(timer);
-      desktop.removeEventListener("message", receive);
-      if (error) reject(Error(error)); else resolve(paths);
-    }
-    function receive({data}) {
-      if (data?.type === "file-paths" && data.id === id) finish(data.error, data.paths);
-    }
-    const timer = setTimeout(() => finish("无法获取原文件路径，可粘贴文件的完整路径"), 10000);
-    desktop.addEventListener("message", receive);
-    try { desktop.postMessageWithAdditionalObjects("file-paths:"+id, files); }
-    catch { finish("请更新 WebView2 Runtime，或粘贴文件的完整路径"); }
-  });
-}
 async function addFeedbackFiles(files) {
   const key = currentDraft;
   if (!files.length || !key) return;
@@ -2434,7 +2596,7 @@ async function addFeedbackFiles(files) {
   }
   try {
     if (desktop) append(await originalFilePaths(files));
-    else if (window.confirm("浏览器会在本机课件库保存这些文件的副本，并将副本路径添加到留言。要使用原文件路径，可取消并直接粘贴路径。\n\n保存本机副本？")) {
+    else if (window.confirm("浏览器会在本机幻灯片库保存这些文件的副本，并将副本路径添加到留言。要使用原文件路径，可取消并直接粘贴路径。\n\n保存本机副本？")) {
       for (const file of files) {
         const result = await api("/api/feedback-file",file,{headers:{"X-Filename":encodeURIComponent(file.name)}});
         append([result.path]);
@@ -2477,24 +2639,11 @@ composer.addEventListener("drop", e => {
   if (items.some(item => item.webkitGetAsEntry?.()?.isDirectory)) return toast("请拖入文件");
   addFeedbackFiles(Array.from(e.dataTransfer.files));
 });
-function playbackFeedback(id, n) {
-  focusCanvas(false);
-  pickPage(id);
-  step = n;
-  showInspector(false);
-  showDock("chat", true);
-}
 if (desktop) {
   desktop.addEventListener("message", async ({ data }) => {
     if (data === "flush") {
       const saved = await finishEdits();
       desktop.postMessage(saved === false ? "save-failed" : "saved");
-    } else if (
-      data?.type === "feedback" &&
-      docId === data.deck &&
-      S.deck.slides[data.slide]
-    ) {
-      playbackFeedback(data.slide, data.step);
     }
   });
 }
@@ -2517,16 +2666,17 @@ async function present(fromStart = false) {
       await refresh(true);
     },
     close: closeShow,
-    feedback: (id, n) => {
-      closeShow();
-      playbackFeedback(id, n);
-    },
   });
 }
 $("present").onclick = () => present();
 document.addEventListener("keydown", (e) => {
   if (!S || stopPlay || document.querySelector("dialog[open]") || e.isComposing) return;
   const key = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && key === "s") {
+    e.preventDefault();
+    $("saveAs").click();
+    return;
+  }
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && ["o", "s"].includes(key)) {
     e.preventDefault();
     $(key === "s" ? "save" : "open").click();
@@ -2549,10 +2699,10 @@ document.addEventListener("keydown", (e) => {
     findText();
   } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
     e.preventDefault();
-    command(e.shiftKey ? "redo" : "undo");
+    $(e.shiftKey ? "redo" : "undo").click();
   } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
     e.preventDefault();
-    command("redo");
+    $("redo").click();
   } else if (e.key === "Delete") {
     e.preventDefault();
     if (inspector==="time" && $("panelbody").contains(document.activeElement)) {
@@ -2583,20 +2733,21 @@ async function start() {
   try {
     await openDeck(requested);
   } catch (error) {
-    const body = openDialog("无法打开课件");
+    const body = openDialog("无法打开幻灯片");
     body.append(nodes("p",error.message), button("返回主页", () => location.replace(workspaceURL()), "primary"));
     return;
   }
   let polling = false;
   setInterval(async () => {
-    if (!S || sending || drag || polling || (document.querySelector("dialog[open]") && !$("sessionSheet"))) return;
+    if (!S || sending || drag || polling || document.activeElement?.matches(".formula-entry") ||
+        (document.querySelector("dialog[open]") && !$("sessionSheet"))) return;
     polling = true;
     try {
       const id=docId, marker=SessionDock.marker;
       const r = await api("/api/revision/" + id + SessionDock.pollQuery());
       if(id!==docId)return;
       if(r.session && marker===SessionDock.marker)SessionDock.update(r.session,id);
-      if (r.revision > S.revision) {
+      if (r.revision > S.revision && !document.activeElement?.matches(".formula-entry")) {
         await refresh();
         if (!failedWrites.has(docId)) $("saved").textContent = "● 已同步";
       }

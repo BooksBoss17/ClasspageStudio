@@ -216,6 +216,43 @@ h1 {
   width: 15px;
   height: 15px;
 }
+.toolbar { flex-wrap: wrap; }
+.toolbar .search { flex: 1 1 140px; max-width: 320px; min-width: 100px; }
+.library-actions, #batchBar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.library-actions { margin-left: auto; max-width: 100%; }
+.segments { --n: 2; --segment: 0; position: relative; display: grid; grid-template-columns: repeat(var(--n), 1fr); gap: 0; isolation: isolate; }
+.segments::before {
+  content: ""; position: absolute; z-index: -1; top: 3px; bottom: 3px; left: 3px;
+  width: calc((100% - 6px) / var(--n)); border-radius: 4px; background: #deece2;
+  transform: translateX(calc(var(--segment) * 100%)); transition: transform .18s ease;
+}
+#sort { --n: 4; padding: 3px; border: 1px solid #d0d9d1; border-radius: 7px; background: white; }
+#sort button, .view button[aria-pressed="true"] { background: transparent; }
+#sort button { min-height: 27px; padding: 3px 7px; font-size: 13px; color: #51685c; border: 0; }
+#sort button[aria-pressed="true"] { color: #154e3a; font-weight: 650; }
+#batch, #batchBar button { border: 1px solid #c6d4c9; border-radius: 6px; background: white; padding: 6px 10px; }
+#batch[aria-pressed="true"] { background: #deece2; }
+#batchBar { padding-top: 12px; }
+#batchBar label { cursor: pointer; }
+#batchBar input { accent-color: #196b51; }
+#batchBar button:disabled { opacity: .5; }
+.card[role="checkbox"] { position: relative; cursor: pointer; }
+.card[role="checkbox"]::after {
+  content: ""; position: absolute; left: 8px; top: 8px; display: grid; place-items: center;
+  width: 20px; height: 20px; border: 1px solid #768e80; background: white; color: white; border-radius: 4px;
+}
+.card[aria-checked="true"]::after { content: "✓"; background: #196b51; }
+.card[aria-checked="true"] .preview { outline: 2px solid #337e60; outline-offset: -2px; }
+.danger, #deckMenu button.danger, .dialog-actions button.danger { color: #a52629; }
+.dialog-actions button.danger { background: #fff3f2; border-color: #cb8281; }
+#deleteInfo { max-height: 40vh; overflow: auto; white-space: pre-line; }
+@media (max-width: 580px) {
+  .library-actions { width: 100%; }
+  #sort { order: 1; width: 100%; }
+  .library-actions .view { margin-left: auto; }
+  #sort button { padding-inline: 2px; font-size: 12px; }
+}
+@media (prefers-reduced-motion: reduce) { .segments::before { transition: none; } }
 #notice:not(:empty) {
   padding: 12px 0 0;
   color: #795320;
@@ -360,6 +397,28 @@ dialog input {
 [hidden] {
   display: none !important;
 }
+#deckMenu {
+  position: fixed;
+  z-index: 10;
+  width: 172px;
+  padding: 5px;
+  background: white;
+  border: 1px solid #cbd6ce;
+  border-radius: 7px;
+  box-shadow: 0 4px 18px #18392c24;
+}
+#deckMenu button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  border-radius: 4px;
+}
+#deckMenu button:hover, #deckMenu button:focus-visible { background: #e7f1ec; }
+#deckMenu [data-action="delete"] { color: #a23530; border-top: 1px solid #e3e8e4; }
+#deleteInfo { max-width: 28em; overflow-wrap: anywhere; }
 @media (min-width: 1800px) {
   #items {
     grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
@@ -435,3 +494,9 @@ dialog input {
     gap: 16px 10px;
   }
 }
+#dropHint {
+  position: fixed; inset: 8px; z-index: 20; pointer-events: none;
+  display: grid; place-items: center; border: 2px dashed #347f67; border-radius: 10px;
+  background: #edf6f0ed; color: #194f40; font-size: 18px; font-weight: 600;
+}
+#dropHint[hidden] { display: none; }

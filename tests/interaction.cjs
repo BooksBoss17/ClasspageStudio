@@ -153,7 +153,7 @@ async function call(route, body) {
     await p.locator("#propertiesTab").click();
     await p.getByLabel("页标题", { exact: true }).fill("课件库保存测试");
     await p.keyboard.press("Control+s");
-    await p.getByText("已保存到课件库", { exact: true }).waitFor();
+    await p.getByText("已保存到幻灯片库", { exact: true }).waitFor();
     assert.equal((await call("/api/state/" + id)).deck.slides.p1.title, "课件库保存测试");
     const before = await p.locator("#holder").boundingBox();
     await p.locator("#dockToggle").click();

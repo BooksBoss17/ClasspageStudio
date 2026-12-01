@@ -248,13 +248,11 @@ async function until(fn) {
     await until(() => face(tableId).isVisible());
     for (const id of cells) assert.ok(await face(id).isVisible());
     await p.getByRole("button", { name: "展开放映控制" }).click();
-    await p.getByRole("button", { name: "反馈此刻" }).click();
-    await p.locator("#message").fill("已看到第二步");
-    await p.getByRole("button", { name: "发送反馈" }).click();
-    await until(
-      async () => (await state(ids.physics)).feedback.at(-1).context.step === 2,
-    );
-    done.push("timing, click order and feedback at step 2");
+    assert(await p.getByRole("button", { name: "保存截图" }).isVisible());
+    assert.equal(await p.getByRole("button", { name: "反馈此刻" }).count(), 0);
+    assert.equal(await p.getByRole("button", { name: "切换屏幕" }).count(), 0);
+    await p.getByRole("button", { name: "退出", exact: true }).click();
+    done.push("timing, click order and updated presentation controls");
     await p.locator("#export").click();
     const dl = p.waitForEvent("download");
     await p.getByRole("button", { name: /同名 HTML/ }).click();

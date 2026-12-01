@@ -61,7 +61,7 @@ function transport(){
   await ui.locator("#regionTool").click();
   const box=await ui.locator("#canvas").boundingBox();
   const px=box.width/960,py=box.height/540;
-  await ui.mouse.move(box.x+70*px,box.y+50*py);await ui.mouse.down();await ui.mouse.move(box.x+370*px,box.y+180*py,{steps:8});await ui.mouse.up();
+  await ui.mouse.move(box.x+70*px,box.y+50*py);await ui.mouse.down({button:"right"});await ui.mouse.move(box.x+370*px,box.y+180*py,{steps:8});await ui.mouse.up({button:"right"});
   await ui.locator("#message").fill("框选位置测试");await ui.locator("#sendFeedback").click();
   await ui.getByText("框选位置测试",{exact:true}).waitFor();
   await ui.locator("#thumbs .thumb").nth(1).click();

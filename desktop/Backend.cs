@@ -11,6 +11,7 @@ internal sealed class Backend : IDisposable
 {
     internal Uri Origin { get; private set; }
     internal string Token { get; private set; }
+    internal string SaveSecret { get; private set; }
     internal string Deck { get; private set; }
     private Process process;
 
@@ -29,19 +30,20 @@ internal sealed class Backend : IDisposable
         var error = process.StandardError.ReadToEndAsync();
         var handshake = process.StandardOutput.ReadLineAsync();
         if (await Task.WhenAny(handshake, Task.Delay(TimeSpan.FromMinutes(file == null ? 1 : 22))) != handshake)
-            throw new TimeoutException("课件服务启动超时。");
+            throw new TimeoutException("幻灯片服务启动超时。");
         string line = await handshake;
         if (String.IsNullOrWhiteSpace(line)) {
             string reason = (await error).Trim();
-            throw new IOException("课件服务未能启动。\n" + reason.Substring(Math.Max(0, reason.Length - 500)));
+            throw new IOException("幻灯片服务未能启动。\n" + reason.Substring(Math.Max(0, reason.Length - 500)));
         }
         var message = new JavaScriptSerializer().Deserialize<Dictionary<string,string>>(line);
         var uri = new Uri(message["url"]);
         if (uri.Scheme != "http" || uri.Host != "127.0.0.1" || !uri.Fragment.StartsWith("#access="))
-            throw new InvalidDataException("本地课件服务地址无效。");
+            throw new InvalidDataException("本地幻灯片服务地址无效。");
         Origin = new Uri(uri.GetLeftPart(UriPartial.Authority));
         Token = uri.Fragment.Substring("#access=".Length);
         Deck = message["deck"];
+        SaveSecret = message["saveSecret"];
     }
 
     // Quote Windows command line arguments, including trailing backslashes.

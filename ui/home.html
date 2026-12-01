@@ -7,6 +7,7 @@
     <link rel="icon" href="/studio-mark.png" type="image/png" />
     <link rel="stylesheet" href="/player.css" />
     <link rel="stylesheet" href="/home.css" />
+    <link rel="stylesheet" href="/file-changes.css" />
   </head>
   <body>
     <svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
@@ -37,6 +38,9 @@
         <symbol id="storage" viewBox="0 0 24 24">
           <path d="M5 5h14l3 10v4H2v-4zm-2 10h18m-5 2h2" />
         </symbol>
+        <symbol id="eye-off" viewBox="0 0 24 24">
+          <path d="M3 3l18 18M9 5.5A12 12 0 0 1 21 12a15 15 0 0 1-3 4M5.8 7.2A16 16 0 0 0 2 12s4 7 10 7c1.4 0 2.8-.3 4-.9M10 10a3 3 0 0 0 4 4" />
+        </symbol>
       </defs>
     </svg>
     <aside class="sidebar" aria-label="工作台">
@@ -45,28 +49,30 @@
       </div>
       <div class="file-actions">
         <button class="new" id="newDeck">
-          <svg aria-hidden="true"><use href="#plus" /></svg>新建课件
+          <svg aria-hidden="true"><use href="#plus" /></svg>新建幻灯片
         </button>
         <button id="openFile" title="打开 PPT、PPTX、可页 HTMLPPT 或 HTML（Ctrl+O）">
           <svg aria-hidden="true"><use href="#folder" /></svg>打开文件
         </button>
       </div>
-      <nav aria-label="课件导航">
+      <nav aria-label="幻灯片导航">
         <button id="recent" aria-current="page">
           <svg aria-hidden="true"><use href="#clock" /></svg>最近打开
         </button>
         <button id="all">
-          <svg aria-hidden="true"><use href="#shelves" /></svg>全部课件
+          <svg aria-hidden="true"><use href="#shelves" /></svg>全部幻灯片
         </button>
+        <button id="concealed"><svg aria-hidden="true"><use href="#eye-off" /></svg>已隐藏</button>
       </nav>
       <footer>
-        <svg aria-hidden="true"><use href="#storage" /></svg>本机课件库
+        <svg aria-hidden="true"><use href="#storage" /></svg>本机幻灯片库
       </footer>
     </aside>
     <main>
       <header>
         <h1 id="heading">最近打开</h1>
         <span id="count"></span>
+        <button class="changes-trigger" popovertarget="fileChanges" title="文件变动（Ctrl+J）">文件变动</button>
       </header>
       <div class="toolbar">
         <label class="search"
@@ -74,10 +80,18 @@
           ><input
             id="query"
             type="search"
-            aria-label="搜索课件"
-            placeholder="按课件名称搜索"
+            aria-label="搜索幻灯片"
+            placeholder="按幻灯片名称搜索"
         /></label>
-        <div class="view" aria-label="显示方式">
+        <div class="library-actions">
+        <button id="batch" aria-pressed="false">批处理</button>
+        <div id="sort" class="segments" role="group" aria-label="排序方式">
+          <button data-sort="opened" aria-pressed="true">按最近打开排序</button>
+          <button data-sort="name" aria-pressed="false">按名称排序</button>
+          <button data-sort="modified" aria-pressed="false">按修改时间排序</button>
+          <button data-sort="created" aria-pressed="false">按创建时间排序</button>
+        </div>
+        <div class="view segments" aria-label="显示方式">
           <button
             aria-label="卡片视图"
             title="卡片视图"
@@ -95,6 +109,13 @@
             <svg aria-hidden="true"><use href="#list" /></svg>
           </button>
         </div>
+        </div>
+      </div>
+      <div id="batchBar" hidden>
+        <label><input type="checkbox" id="selectAll"> 全选当前列表</label>
+        <span id="selectedCount" aria-live="polite"></span>
+        <button id="batchHide">隐藏显示</button>
+        <button id="batchDelete" class="danger">删除文件</button>
       </div>
       <div id="notice" role="status"></div>
       <div id="items"></div>
@@ -115,14 +136,43 @@
         </svg>
         <h2></h2>
         <p></p>
-        <button id="browseAll">浏览全部课件</button>
+        <button id="browseAll">浏览全部幻灯片</button>
       </div>
     </main>
+    <div id="deckMenu" role="menu" aria-label="幻灯片操作" hidden>
+      <button role="menuitem" data-action="open">打开</button>
+      <button role="menuitem" data-action="copy">复制副本</button>
+      <button role="menuitem" data-action="rename">重命名</button>
+      <button role="menuitem" data-action="folder">打开文件目录位置</button>
+      <button role="menuitem" data-action="visibility">隐藏显示</button>
+      <button role="menuitem" data-action="delete" class="danger">删除文件</button>
+    </div>
+    <dialog id="manage" aria-labelledby="manageTitle">
+      <form id="manageForm">
+        <h2 id="manageTitle"></h2>
+        <label id="renameField">幻灯片名称<input id="renameText" maxlength="160" autocomplete="off" /></label>
+        <p id="deleteInfo"></p>
+        <div class="dialog-actions">
+          <button type="button" id="cancelManage">取消</button>
+          <button class="confirm" id="confirmManage" type="submit"></button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="locate" aria-labelledby="locateTitle">
+      <h2 id="locateTitle">打开文件所在位置</h2>
+      <p id="locationReason"></p>
+      <div class="dialog-actions">
+        <button id="cancelLocate">取消</button>
+        <button id="linkOriginal">选择原文件</button>
+        <button id="saveForLocation" class="confirm">另存为 HTMLPPT</button>
+      </div>
+    </dialog>
+    <input id="locateFile" type="file" accept=".ppt,.pptx,.htmlppt,.html" hidden />
     <dialog id="create">
       <form method="dialog" id="createForm">
-        <h2>新建课件</h2>
+        <h2>新建幻灯片</h2>
         <label
-          >课件名称<input
+          >幻灯片名称<input
             id="newName"
             required
             maxlength="160"
@@ -135,6 +185,7 @@
       </form>
     </dialog>
     <input id="file" type="file" accept=".ppt,.pptx,.htmlppt,.html" hidden />
+    <div id="dropHint" hidden>松开以打开 HTML 或 HTMLPPT 文件</div>
     <script src="/workspace.js"></script>
     <script src="/home.js"></script>
   </body>

@@ -4,24 +4,33 @@
   const query = new URLSearchParams(location.search);
   const id = query.get("deck");
   const state = await fetch("/api/state/" + encodeURIComponent(id));
-  if (!state.ok) throw Error("课件读取失败 (" + state.status + ")");
+  if (!state.ok) throw Error("幻灯片读取失败 (" + state.status + ")");
   const {deck,revision} = await state.json();
   document.title = deck.title + " · 可页放映";
   const dispose = Classpage.play(deck, key => "/asset/" + key,
     document.getElementById("stage"), document.getElementById("controls"), {
       page: Math.max(0, deck.order.indexOf(query.get("slide"))),
       close: () => host.postMessage("exit"),
-      inkQuestion: query.has("editor") ? "将笔迹更改保存到课件库吗？" : "将笔迹更改保存到当前课件文件吗？",
+      inkQuestion: query.has("editor") ? "将笔迹更改保存到幻灯片库吗？" : "将笔迹更改保存到当前幻灯片文件吗？",
       saveInk: async (edits,request) => {
         const response = await fetch("/api/presentation-ink/" + id, {method:"POST",
           headers:{"Content-Type":"application/json"},body:JSON.stringify({base:revision,edits,request})});
         if (!response.ok) throw Error((await response.json()).error || "保存失败");
       },
       fullscreen: () => host.postMessage("fullscreen"),
-      nextScreen: query.has("multiscreen") ? () => host.postMessage("next-screen") : undefined,
-      feedback: query.has("editor")
-        ? (slide, step) => host.postMessage("feedback:" + id + ":" + slide + ":" + step)
-        : undefined,
+      screenshot: (canvas, page) => new Promise((resolve,reject) => {
+        if (!query.has("capture")) { reject(Error("请重新打开可页以加载截图功能。")); return; }
+        const receive = ({data}) => {
+          if (data?.type !== "screenshot-done") return;
+          host.removeEventListener("message",receive);
+          if (data.error) reject(Error(data.error)); else resolve();
+        };
+        const box = canvas.getBoundingClientRect();
+        const coordinates = [box.left/innerWidth,box.top/innerHeight,box.right/innerWidth,box.bottom/innerHeight]
+          .map(v => Math.round(Math.max(0,Math.min(1,v))*1000000));
+        host.addEventListener("message",receive);
+        host.postMessage(["save-screenshot",page,...coordinates].join(":"));
+      }),
     });
   host.addEventListener("message", ({data}) => { if (data === "request-exit") dispose.requestExit(); });
   host.postMessage("presenter-ready");

@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -20,7 +21,9 @@ internal sealed class StudioWindow : Form
     private StudioWindow presentation;
     private bool loaded, canClose, presenterReady;
     private TaskCompletionSource<bool> pendingSave;
-    private string currentDeck;
+    private bool savingScreenshot;
+    private bool choosingCopy;
+    private string presentationKey;
     private readonly string route;
 
     internal StudioWindow(Backend backend, bool player, StudioWindow editor)
@@ -35,7 +38,7 @@ internal sealed class StudioWindow : Form
         MinimumSize = new Size(480, 320);
         BackColor = player ? Color.FromArgb(18,24,27) : Color.FromArgb(249,249,244);
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        loading.Text = player ? "正在准备放映…" : "正在打开课件库…";
+        loading.Text = player ? "正在准备放映…" : "正在打开幻灯片库…";
         loading.Font = new Font("Microsoft YaHei UI", 14);
         loading.ForeColor = player ? Color.WhiteSmoke : Color.FromArgb(34,73,65);
         loading.TextAlign = ContentAlignment.MiddleCenter;
@@ -88,7 +91,7 @@ internal sealed class StudioWindow : Form
     internal async Task LoadPage(CoreWebView2Environment env, string deck, string slide)
     {
         environment = env;
-        currentDeck = deck;
+        presentationKey = deck;
         await web.EnsureCoreWebView2Async(env);
         if (IsDisposed) return;
         var core = web.CoreWebView2;
@@ -101,11 +104,17 @@ internal sealed class StudioWindow : Form
         core.PermissionRequested += (s,e) => { e.State = CoreWebView2PermissionState.Deny; };
         core.WebMessageReceived += Message;
         core.DownloadStarting += SaveDownload;
+        core.IsDefaultDownloadDialogOpenChanged += (s,e) => {
+            if (!core.IsDefaultDownloadDialogOpen) return;
+            core.CloseDefaultDownloadDialog();
+            if (!player && Allowed(core.Source,false))
+                core.PostWebMessageAsString("open-file-changes");
+        };
         core.DocumentTitleChanged += (s,e) => { if (core.DocumentTitle.Length > 0) Text = core.DocumentTitle; };
         core.NavigationCompleted += (s,e) => {
             if (!e.IsSuccess) {
                 if (e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
-                    loading.Text = "无法打开课件窗口：" + e.WebErrorStatus;
+                    loading.Text = "无法打开幻灯片窗口：" + e.WebErrorStatus;
                 return;
             }
             loaded = true;
@@ -120,7 +129,7 @@ internal sealed class StudioWindow : Form
         var address = new UriBuilder(backend.Origin);
         address.Path = route;
         address.Query = (player ? (editor == null ? "" : "editor&") : "desktop&") +
-            (player && Screen.AllScreens.Length > 1 ? "multiscreen&" : "") +
+            (player ? "capture&" : "") +
             "deck=" + Uri.EscapeDataString(deck ?? "") + "&slide=" + Uri.EscapeDataString(slide ?? "");
         core.Navigate(address.Uri.AbsoluteUri);
     }
@@ -135,26 +144,107 @@ internal sealed class StudioWindow : Form
             try {
                 using (var dialog = new SaveFileDialog {
                     FileName = Path.GetFileName(e.ResultFilePath),
-                    Title = "导出课件",
+                    Title = "导出幻灯片",
                     Filter = e.ResultFilePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
-                        ? "课件包 (*.zip)|*.zip"
+                        ? "幻灯片包 (*.zip)|*.zip"
                         : e.ResultFilePath.EndsWith(".htmlppt", StringComparison.OrdinalIgnoreCase)
                             ? "可页幻灯片 (*.htmlppt)|*.htmlppt" : "离线 HTML (*.html)|*.html",
                     OverwritePrompt = true
                 }) {
-                    if (dialog.ShowDialog(this) == DialogResult.OK) e.ResultFilePath = dialog.FileName;
+                    if (dialog.ShowDialog(this) == DialogResult.OK) {
+                        e.ResultFilePath = dialog.FileName;
+                        var uri = new Uri(e.DownloadOperation.Uri);
+                        TrackExport(e.DownloadOperation, uri, dialog.FileName);
+                    }
                     else e.Cancel = true;
                 }
             } finally { deferral.Complete(); }
         }));
     }
 
+    private void TrackExport(CoreWebView2DownloadOperation download, Uri uri, string file)
+    {
+        string key = uri.Segments.Last();
+        bool reveal = uri.Query.TrimStart('?').Split('&').Contains("reveal=1");
+        EventHandler<object> finished = null;
+        finished = async (s,e) => {
+            if (download.State == CoreWebView2DownloadState.InProgress) return;
+            if (download.State == CoreWebView2DownloadState.Interrupted && download.CanResume) return;
+            download.StateChanged -= finished;
+            if (download.State != CoreWebView2DownloadState.Completed) return;
+            var json = new JavaScriptSerializer();
+            string error = null;
+            try {
+                await RecordOutput(uri.AbsolutePath.StartsWith("/api/package/",StringComparison.Ordinal)
+                    ? "/api/home/saved-output" : "/api/home/saved-file",key,file,reveal);
+            } catch (Exception ex) { error = "文件已保存，记录文件位置失败：" + ex.Message; }
+            if (!IsDisposed && reveal)
+                web.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {type="file-located",path=file,error}));
+        };
+        download.StateChanged += finished;
+    }
+
+    private async Task RecordOutput(string route, string key, string file, bool reveal)
+    {
+        using (var client = new System.Net.WebClient()) {
+            client.Encoding = System.Text.Encoding.UTF8;
+            client.Proxy = null;
+            client.Headers["Authorization"] = "Bearer " + backend.Token;
+            client.Headers["Content-Type"] = "application/json";
+            await client.UploadStringTaskAsync(new Uri(backend.Origin,route),
+                new JavaScriptSerializer().Serialize(new {id=key,path=file,reveal}));
+        }
+    }
     private async void Message(object sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
         if (!Allowed(e.Source,false)) return;
         string msg;
         try { msg = e.TryGetWebMessageAsString(); } catch (ArgumentException) { return; }
         if (!player) {
+            var copy = Regex.Match(msg, "^save-as:([0-9a-f]{32}):([0-9]{1,10})$");
+            if (copy.Success && !choosingCopy) {
+                choosingCopy = true;
+                BeginInvoke(new Action(async () => {
+                    var source = copy.Groups[1].Value;
+                    var json = new JavaScriptSerializer();
+                    string id = null, error = null;
+                    try {
+                        string title = Regex.Replace(Text," · 可页$","");
+                        title = String.Concat(title.Take(100).Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+                        using (var dialog = new SaveFileDialog {
+                            Title="另存为", FileName=title+" - 副本.htmlppt", DefaultExt="htmlppt",
+                            Filter="可页幻灯片 (*.htmlppt)|*.htmlppt|HTML 幻灯片 (*.html)|*.html",
+                            RestoreDirectory=true, AddExtension=true, OverwritePrompt=true
+                        }) {
+                            if (dialog.ShowDialog(this) == DialogResult.OK) {
+                                using (var client = new System.Net.WebClient()) {
+                                    client.Proxy = null;
+                                    client.Encoding = System.Text.Encoding.UTF8;
+                                    client.Headers["Authorization"] = "Bearer "+backend.Token;
+                                    client.Headers["X-Keye-Save"] = backend.SaveSecret;
+                                    client.Headers["Content-Type"] = "application/json";
+                                    var body = json.Serialize(new {id=source, revision=Int64.Parse(copy.Groups[2].Value),path=dialog.FileName});
+                                    string result = await client.UploadStringTaskAsync(new Uri(backend.Origin,"/api/save-as-native"),body);
+                                    id = (string)json.Deserialize<System.Collections.Generic.Dictionary<string,object>>(result)["id"];
+                                }
+                            }
+                        }
+                    } catch (System.Net.WebException ex) {
+                        error = ex.Message;
+                        if (ex.Response != null) using (var reader = new StreamReader(ex.Response.GetResponseStream())) {
+                            try {
+                                var response = json.Deserialize<System.Collections.Generic.Dictionary<string,object>>(reader.ReadToEnd());
+                                if (response != null && response.ContainsKey("error")) error = Convert.ToString(response["error"]);
+                            } catch (ArgumentException) { /* Keep the HTTP error for a non-JSON response. */ }
+                        }
+                    } catch (Exception ex) { error = ex.Message; }
+                    finally {
+                        choosingCopy = false;
+                        if (!IsDisposed) web.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {type="save-as-done",source,id,error}));
+                    }
+                }));
+                return;
+            }
             Match pathsRequest = Regex.Match(msg, "^file-paths:([a-f0-9]{32})$");
             if (pathsRequest.Success) {
                 string[] paths = null;
@@ -198,21 +288,55 @@ internal sealed class StudioWindow : Form
                 FormBorderStyle = FormBorderStyle.Sizable;
                 Bounds=new Rectangle(area.X+area.Width/8,area.Y+area.Height/8,area.Width*3/4,area.Height*3/4);
             } else EnterFullscreen(Screen.FromControl(this));
-        } else if (msg == "next-screen") {
-            var screens = Screen.AllScreens;
-            if (screens.Length > 1) {
-                var current = Screen.FromControl(this);
-                int index = Array.FindIndex(screens, s => s.DeviceName == current.DeviceName);
-                EnterFullscreen(screens[(index + 1) % screens.Length]);
-            }
-        } else if (editor != null) {
-            Match feedback = Regex.Match(msg,"^feedback:([0-9a-f]{32}):([a-zA-Z0-9_-]{1,80}):([0-9]{1,8})$");
-            if (feedback.Success && feedback.Groups[1].Value == currentDeck) {
-                editor.web.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {
-                    type="feedback",deck=currentDeck,slide=feedback.Groups[2].Value,step=Int32.Parse(feedback.Groups[3].Value)
-                }));
-                canClose = true;
-                Close();
+        } else if (msg.StartsWith("save-screenshot:", StringComparison.Ordinal) && !savingScreenshot) {
+            savingScreenshot = true;
+            BeginInvoke(new Action(async () => {
+                string error = null;
+                try { await SaveScreenshot(msg); }
+                catch (Exception ex) { error = "截图未保存：" + ex.Message; }
+                finally { savingScreenshot = false; }
+                if (!IsDisposed) {
+                    web.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {type="screenshot-done", error}));
+                    web.Focus();
+                }
+            }));
+        }
+    }
+
+    private async Task SaveScreenshot(string message)
+    {
+        var parts = message.Split(':');
+        int page;
+        if (parts.Length != 6 || !Int32.TryParse(parts[1], out page) || page < 1)
+            throw new InvalidDataException("无效的放映页码");
+        var edges = parts.Skip(2).Select(Int32.Parse).ToArray();
+        if (edges.Any(n => n < 0 || n > 1000000) || edges[0] >= edges[2] || edges[1] >= edges[3])
+            throw new InvalidDataException("无效的页面区域");
+        using (var stream = new MemoryStream()) {
+            await web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);
+            stream.Position = 0;
+            using (var full = new Bitmap(stream)) {
+                int[] bounds = edges.Select((v,i) => (int)Math.Round(v/1000000.0 * (i%2 == 0 ? full.Width : full.Height))).ToArray();
+                var rect = Rectangle.FromLTRB(bounds[0],bounds[1],bounds[2],bounds[3]);
+                string title = Regex.Replace(Text, " · 可页放映$", "");
+                title = String.Concat(title.Take(80).Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+                using (var image = full.Clone(rect, PixelFormat.Format32bppArgb))
+                using (var dialog = new SaveFileDialog {
+                    Title="保存截图", Filter="PNG 图片 (*.png)|*.png", DefaultExt="png", AddExtension=true,
+                    RestoreDirectory=true, OverwritePrompt=true, FileName=title + "-第" + page + "页.png"
+                }) {
+                    if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                    string dest = dialog.FileName;
+                    string temp = Path.Combine(Path.GetDirectoryName(dest), ".keye-" + Guid.NewGuid().ToString("N") + ".tmp");
+                    try {
+                        using (var output = new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                            image.Save(output,ImageFormat.Png);
+                        if (File.Exists(dest)) File.Replace(temp,dest,null);
+                        else File.Move(temp,dest);
+                    } finally { if (File.Exists(temp)) File.Delete(temp); }
+                    try { await RecordOutput("/api/home/saved-output",presentationKey,dest,false); }
+                    catch (Exception ex) { Program.Alert("截图已保存，写入文件变动记录失败：" + ex.Message); }
+                }
             }
         }
     }
@@ -222,6 +346,7 @@ internal sealed class StudioWindow : Form
         base.OnFormClosing(e);
         if (e.Cancel || canClose || e.CloseReason == CloseReason.WindowsShutDown) return;
         if (player) {
+            if (savingScreenshot) { e.Cancel = true; return; }
             if (presenterReady && !web.IsDisposed) {
                 e.Cancel = true;
                 web.CoreWebView2.PostWebMessageAsString("request-exit");

@@ -18,6 +18,176 @@ from store import Store
 
 
 class StoreTests(unittest.TestCase):
+    def test_history_jumps_recovery_and_branching(self):
+        key = self.key
+        initial = self.db.state(key)["deck"]["title"]
+        for i,title in enumerate(("一","二","三")):
+            self.put(self.cmd(base=i,edits=[{"path":["title"],"value":title}]))
+        self.db.duplicate(key,"plain-text-copy-receipt")
+        before = self.db.edit_history(key)
+        self.assertEqual(before["steps"],["本次起点", "重命名幻灯片","重命名幻灯片","重命名幻灯片"])
+        jump = self.cmd("history",3,position=1)
+        result = self.put(jump)
+        self.assertEqual(self.put(jump),result)
+        self.assertEqual(self.db.state(key)["deck"]["title"],"一")
+        self.assertEqual(Store(self.db.path).edit_history(key)["position"],1)
+        self.put(self.cmd("redo",4))
+        self.assertEqual(self.db.state(key)["deck"]["title"],"二")
+        self.put(self.cmd("history",5,position=3))
+        self.assertEqual(self.db.state(key)["deck"]["title"],"三")
+        self.put(self.cmd("history",6,position=0))
+        self.assertEqual(self.db.state(key)["deck"]["title"],initial)
+        self.put(self.cmd(base=7,edits=[{"path":["title"],"value":"新分支"}]))
+        with self.assertRaises(Conflict):
+            self.put(self.cmd("history",7,position=1))
+        self.assertEqual(self.db.edit_history(key)["steps"],["本次起点","重命名幻灯片"])
+        with self.assertRaises(ValueError):
+            self.put(self.cmd("redo",8))
+        self.put(self.cmd("undo",8))
+        self.assertEqual(self.db.state(key)["deck"]["title"],initial)
+
+    def test_window_history_cannot_cross_its_open_revision(self):
+        key=self.key
+        self.put(self.cmd(base=0,edits=[{"path":["title"],"value":"打开前"}]))
+        self.put(self.cmd(base=1,edits=[{"path":["title"],"value":"打开前的另一步"}]))
+        self.put(self.cmd("undo",2))
+        since=self.db.state(key)["revision"]
+        self.assertEqual(self.db.edit_history(key,since)["steps"],["本次起点"])
+        for op in ("undo","redo"):
+            with self.assertRaises(ValueError):
+                self.put(self.cmd(op,since,since=since))
+        self.assertFalse(self.db.state(key,since=since)["canUndo"])
+        self.assertFalse(self.db.state(key,since=since)["canRedo"])
+        self.assertTrue(self.db.state(key,since=0)["canUndo"])
+        self.put(self.cmd(base=3,edits=[{"path":["title"],"value":"本次修改"}]))
+        self.put(self.cmd("history",4,since=since,position=0))
+        state=self.db.state(key,since=since)
+        self.assertEqual(state["deck"]["title"],"打开前")
+        self.assertFalse(state["canUndo"])
+        self.assertTrue(state["canRedo"])
+        self.assertEqual(self.db.edit_history(key,since)["steps"],["本次起点","重命名幻灯片"])
+        self.assertFalse(self.db.state(key,since=5)["canRedo"])
+        self.put(self.cmd("history",5,since=since,position=1))
+        self.assertEqual(self.db.state(key)["deck"]["title"],"本次修改")
+
+    def test_file_change_history_records_committed_actions(self):
+        from deck import blank
+        key = self.db.create(blank("测试稿"),actor="新建")
+        self.db.state(key,opened=True)
+        self.db.manage_items("hide",[{"id":key}])
+        self.db.manage_items("hide",[{"id":key}])
+        self.db.manage_items("show",[{"id":key}])
+        cmd=self.cmd(edits=[{"path":["title"],"value":"终稿"}])
+        self.db.transact(key,cmd)
+        self.db.transact(key,cmd)
+        with self.assertRaises(Conflict):
+            self.db.delete(key,0)
+        self.db.delete(key,1)
+        entries=[r for r in Store(self.db.path).file_changes() if r["title"] in ("测试稿","终稿")]
+        self.assertEqual([r["action"] for r in entries],["从库中删除","重命名","恢复显示","隐藏","新建"])
+        self.assertEqual(entries[1]["detail"],"测试稿")
+    def test_listing_metadata_from_old_database_and_external_writers(self):
+        import sqlite3
+        from contextlib import closing
+        dbpath = Path(self.tmp.name) / "legacy.sqlite"
+        with closing(sqlite3.connect(dbpath)) as db:
+            db.executescript("""CREATE TABLE decks(id TEXT PRIMARY KEY,revision INTEGER,undo TEXT,redo TEXT);
+                CREATE TABLE versions(deck TEXT,revision INTEGER,body TEXT,actor TEXT,PRIMARY KEY(deck,revision));
+                INSERT INTO decks VALUES('old',0,'[]','[]');
+                INSERT INTO versions VALUES('old',0,'{"title":"旧文档","order":[]}', '导入');""")
+        store = Store(dbpath)
+        old = store.home_items()[0]
+        self.assertIsNone(old["created_ms"])
+        key = store.create(example())
+        store.manage_items("hide", [{"id":"old"}, {"id":key}])
+        store.home_sort("modified")
+        with closing(sqlite3.connect(dbpath)) as db:
+            db.executescript("""INSERT INTO versions SELECT deck,1,body,'writer' FROM versions WHERE deck='old';
+                                UPDATE decks SET revision=1 WHERE id='old';""")
+        rows = {item["id"]:item for item in Store(dbpath).home_items()}
+        self.assertGreater(rows["old"]["modified_ms"],0)
+        self.assertGreater(rows[key]["created_ms"],0)
+        self.assertGreater(rows["old"]["modified_order"],rows[key]["modified_order"])
+        self.assertTrue(all(row["hidden"] for row in rows.values()))
+        store.manage_items("show", [{"id":"old"}])
+        self.assertEqual(Store(dbpath).home_sort(), {"sort":"modified"})
+        self.assertFalse(next(r for r in store.home_items() if r["id"]=="old")["hidden"])
+
+    def test_batch_delete_checks_every_source_before_recycling(self):
+        from unittest.mock import patch
+        from studio import import_path
+        from shutil import move
+        entries, paths = [], []
+        for name in ["a.htmlppt","b.htmlppt"]:
+            path = Path(self.tmp.name) / name
+            path.write_text(offline(self.db,self.key), encoding="utf-8-sig")
+            key = import_path(self.db,path,reopen=True)
+            self.db.remember_source(key,path)
+            entries.append({"id":key,"base":0,"source_path":str(path)})
+            paths.append(path)
+        original = paths[1].read_bytes()
+        paths[1].write_text("changed",encoding="utf8")
+        with patch("recycle.recycle_file") as recycle:
+            with self.assertRaises(ValueError):
+                self.db.manage_items("delete",entries)
+            recycle.assert_not_called()
+        paths[1].write_bytes(original)
+        def recycle_one(path):
+            if path == paths[1]:
+                raise OSError("测试占用")
+            move(path,path.with_suffix(".recycled"))
+        with patch("recycle.recycle_file", side_effect=recycle_one):
+            with self.assertRaisesRegex(ValueError,"已处理 1"):
+                self.db.manage_items("delete",entries)
+        self.assertEqual({row["id"] for row in self.db.library()}, {self.key,entries[1]["id"]})
+        self.assertTrue(paths[1].is_file())
+
+    def test_home_copy_delete_and_file_location(self):
+        path = Path(self.tmp.name) / "imports" / "lesson.htmlppt"
+        path.parent.mkdir()
+        path.write_text(offline(self.db, self.key), encoding="utf-8")
+        key = read_html(self.db, path.read_text(encoding="utf-8"), path.name, reopen=True)
+        self.db.remember_source(key, path)
+        self.assertEqual(self.db.file_location(key), {"path":str(path),"label":"原文件"})
+        request = uid()
+        first = self.db.duplicate(key, request)
+        self.assertEqual(first, self.db.duplicate(key, request))
+        second = self.db.duplicate(key, uid())
+        self.assertNotEqual(first["title"], second["title"])
+        self.assertEqual(self.db.file_location(first["id"]), {"path":None,"missing":None,"imported":False})
+        original = self.db.portable(key)
+        original["deck"]["title"] = first["title"]
+        self.assertEqual(original, self.db.portable(first["id"]))
+        self.db.transact(key, self.cmd(edits=[{"path": ["title"], "value": "新名称"}]))
+        with self.assertRaises(Conflict):
+            self.db.delete(key, 0)
+        self.db.delete(key, 1)
+        self.assertEqual(original, self.db.portable(first["id"]))
+        reopened = read_html(self.db, path.read_text(encoding="utf-8"), path.name, reopen=True)
+        self.assertNotEqual(reopened, key)
+        self.db.remember_source(reopened, path)
+        path.unlink()
+        self.assertEqual(self.db.file_location(reopened), {"path":None,"missing":str(path),"imported":True})
+        self.db.initialize_home(example)
+        for item in self.db.library():
+            self.db.delete(item["id"], item["revision"])
+        self.db.initialize_home(example)
+        self.assertEqual(self.db.library(), [])
+
+    def test_location_remembers_verified_or_exported_file_without_changing_deletion(self):
+        path = Path(self.tmp.name)/"lecture.htmlppt"
+        path.write_text(offline(self.db,self.key),encoding="utf8")
+        key = read_html(self.db,path.read_text(encoding="utf8"),path.name,reopen=True)
+        self.assertEqual(self.db.file_location(key),{"path":None,"missing":None,"imported":True})
+        self.db.relink_file(key,path)
+        self.assertEqual(self.db.file_location(key)["path"],str(path))
+        other = path.with_name("different.htmlppt")
+        other.write_text("different",encoding="utf8")
+        with self.assertRaises(ValueError): self.db.relink_file(key,other)
+        self.db.remember_disk_file(self.key,path,"导出文件")
+        self.assertIsNone(next(r for r in self.db.home_items() if r["id"]==self.key)["source_path"])
+        self.assertEqual(Store(self.db.path).file_location(self.key)["path"],str(path))
+
     def test_ink_geometry_and_masks_roundtrip_and_validate(self):
         from deck import element, validate
         deck = example()
@@ -247,7 +417,7 @@ class StoreTests(unittest.TestCase):
 
     def test_legacy_and_asset_validation(self):
         with self.assertRaises(ValueError):
-            read_html(self.db, "<h1>x</h1>", "x.html")
+            read_html(self.db, "<h1>x</h1>", "unstructured.htmlppt")
         import struct
 
         data = b"\x89PNG\r\n\x1a\n" + b"0" * 8 + struct.pack(">II", 1600, 900)
@@ -270,6 +440,30 @@ class StoreTests(unittest.TestCase):
                 "new.html",
             )
         self.assertEqual(key, hashlib.sha256(data).hexdigest())
+
+    def test_web_page_stays_one_slide_and_roundtrips_whole_source(self):
+        html = "<!doctype html><title>演示</title><article><h2>一</h2></article><button>下一步</button>"
+        key = read_html(self.db,html,"演示.html",reopen=True)
+        self.assertEqual(key,read_html(self.db,html,"演示.html",reopen=True))
+        pack = self.db.portable(key)
+        deck = pack["deck"]
+        self.assertEqual(deck["order"],["p1"])
+        page = deck["slides"]["p1"]
+        self.assertEqual(page["elements"],{})
+        self.assertEqual(page["title"],"演示")
+        self.assertEqual(base64.b64decode(pack["assets"][page["webPage"]].split(",",1)[1]).decode(),html)
+        self.assertEqual(self.db.cover(key)["page"]["webPage"],page["webPage"])
+        restored = read_html(self.db,offline(self.db,key),"网页副本.htmlppt")
+        self.assertEqual(self.db.portable(restored),pack)
+        # A neighbouring numbered image does not turn an ordinary article into a slide package.
+        images = Path(self.tmp.name)/"images"
+        images.mkdir()
+        (images/"001.png").write_bytes(b"unrelated")
+        article = "<article><h2>title</h2><pre>code</pre></article>"
+        ordinary = read_html(self.db,article,"article.html",images)
+        self.assertIn("webPage",self.db.state(ordinary)["deck"]["slides"]["p1"])
+        with self.assertRaises(ValueError):
+            read_html(self.db,"<script id='classpage-data'>broken</script>","damaged.html")
 
 
 if __name__ == "__main__":

@@ -767,6 +767,8 @@ button:focus-visible {
   #inspectorToggle, #inspectorClose { display: inline-flex; }
   #inspectorClose { flex: none; width: 27px; }
   .appbar .quick span, .brand small { display: none; }
+  .appbar #returnHome span { display: inline; }
+  .appbar #returnHome svg { display: none; }
   .docname { max-width: 28vw; }
   }
 @media (max-width: 580px) {
@@ -883,3 +885,52 @@ dialog.motion-gallery {
   .motion-filters { padding: 6px 10px; }
   .motion-choices { padding-inline: 9px; }
 }
+.insert-heading { margin: 14px 0 7px; font-size: 14px; color: #34544c; }
+.insert-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(78px,1fr)); gap: 6px; }
+.insert-choice { display: grid; justify-items: center; align-content: center; gap: 6px;
+  min-height: 61px; border: 1px solid #d3e2dc; border-radius: 6px; background: #fff; color: #24433b; }
+.insert-choice:hover, .insert-choice:focus-visible { background: #e7f3ed; border-color: #548879; }
+.insert-icon { display: block; width: 32px; height: 22px; background: #38806e; }
+.insert-icon[data-geometry="ellipse"] { border-radius: 50%; }
+.insert-icon[data-geometry="line"] { clip-path: polygon(0 47%,100% 47%,100% 55%,0 55%); }
+.insert-icon[data-geometry="arrow"] { clip-path: polygon(0 28%,72% 28%,72% 0,100% 50%,72% 100%,72% 72%,0 72%); }
+.insert-icon:is([data-geometry="table"],[data-geometry="formula"]) { background: none; color: #26745f; font: 24px/1 Georgia,serif; }
+#canvas .empty-equation::before { content: "在此处键入公式"; color: #637269; background: #eef2ee; }
+#canvas input.formula-entry { position: absolute; z-index: 2; inset: 0 0 auto; width: 100%; min-height: 1.5em;
+  margin: 0; padding: 0 3px; color: #24352f; background: white; font-family: "Cambria Math",serif; }
+.selection-switch {
+  position: relative; isolation: isolate; display: grid; grid-template-columns: repeat(2, 1fr);
+  padding: 3px; border: 1px solid #d0d9d1; border-radius: 7px; background: white;
+}
+.selection-switch::before {
+  content: ""; position: absolute; inset: 3px auto 3px 3px; z-index: -1;
+  width: calc((100% - 6px) / 2); border-radius: 4px; background: #deece2;
+  transform: translateX(0); transition: transform .18s ease; pointer-events: none;
+}
+.selection-switch:has(#regionTool[aria-pressed="true"])::before { transform: translateX(100%); }
+.tools .selection-switch button, .tools .selection-switch button:hover {
+  min-height: 27px; padding: 3px 7px; border: 0; border-radius: 4px;
+  background: transparent; box-shadow: none; color: #51685c;
+}
+.tools .selection-switch button[aria-pressed="true"] { color: #154e3a; font-weight: 650; }
+.selection-switch svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+@media (max-width: 580px) {
+  .tools .selection-switch button { gap: 3px; padding-inline: 3px; }
+  .tools .selection-switch button > span { display: inline; }
+}
+@media (prefers-reduced-motion: reduce) { .selection-switch::before { transition: none; } }
+.appbar #historyToggle { margin-left: -4px; min-width: 18px; padding: 4px 2px; }
+.appbar #historyToggle svg { width: 13px; height: 13px; }
+#undoHistory {
+  position: fixed; inset: auto; margin: 0; padding: 5px; width: min(324px,calc(100vw - 8px));
+  border: 1px solid #cbd9d1; border-radius: 8px; color: #23443a; background: #fff; box-shadow: 0 5px 20px #18352926;
+}
+#undoHistory header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 8px; }
+#undoHistory h2 { font-size: 15px; margin: 0; }
+#historyCount, #historySteps small { color: #65796f; font-size: 12px; }
+#historySteps { overflow-y: auto; max-height: min(52vh, 340px); }
+#historySteps button { display: grid; grid-template-columns: 3ch minmax(0,1fr) auto; gap: 7px; align-items: center;
+  width: 100%; padding: 7px 8px; border: 0; border-radius: 4px; text-align: left; background: transparent; }
+#historySteps button span { overflow-wrap: anywhere; }
+#historySteps button:is(:hover,:focus-visible) { background: #eff5f1; }
+#historySteps button[aria-current="step"] { background: #deece2; color: #154e3a; }

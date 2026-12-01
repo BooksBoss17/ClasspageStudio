@@ -3,7 +3,7 @@
 AppId=ClasspageStudio.Desktop
 ChangesAssociations=yes
 AppName={#Product}
-AppVersion=1.4.0
+AppVersion=1.5.0
 AppPublisher=BooksBoss17
 AppPublisherURL=https://github.com/BooksBoss17/Keye
 AppSupportURL=https://github.com/BooksBoss17/Keye/issues

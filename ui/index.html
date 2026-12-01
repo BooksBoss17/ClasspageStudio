@@ -7,10 +7,14 @@
     <link rel="icon" type="image/png" href="/studio-mark.png" />
     <link rel="stylesheet" href="/player.css" />
     <link rel="stylesheet" href="/editor.css" />
+    <link rel="stylesheet" href="/file-changes.css" />
   </head>
   <body>
     <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
       <defs>
+        <symbol id="i-box-select" viewBox="0 0 20 20">
+          <path d="M4 8V4h4m4 0h4v4m0 4v4h-4m-4 0H4v-4" />
+        </symbol>
         <symbol id="i-open" viewBox="0 0 24 24">
           <path d="M3 17V5h6l2 2h9v3 M2 18l3-8h17l-4 9H3z" />
         </symbol>
@@ -70,11 +74,16 @@
         ></a
       >
       <div class="quick-group" aria-label="文件与编辑">
+        <button id="returnHome" class="quick" aria-label="返回主页" title="返回主页">
+          <svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+            <path d="m3 10 9-7 9 7M5 9v12h5v-7h4v7h5V9"/>
+          </svg><span>返回主页</span>
+        </button>
         <button
           id="open"
           class="quick"
           aria-label="打开"
-          title="打开课件库或导入文件（Ctrl+O）"
+          title="打开幻灯片库或导入文件（Ctrl+O）"
         >
           <svg class="ui-icon" aria-hidden="true">
             <use href="#i-open"></use></svg
@@ -83,11 +92,13 @@
           id="save"
           class="quick"
           aria-label="保存"
-          title="保存到课件库（Ctrl+S）"
+          title="保存到幻灯片库（Ctrl+S）"
         >
           <svg class="ui-icon" aria-hidden="true">
             <use href="#i-save"></use></svg
           ><span>保存</span></button
+        ><button id="saveAs" class="quick" aria-label="另存为" title="另存为并编辑新副本（Ctrl+Shift+S）">
+          <svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M11 20H4V3h13l3 3v5M8 3v6h8V3M13 20l1-4 6-6 3 3-6 6z"/></svg><span>另存为</span></button
         ><button
           id="undo"
           class="quick icon-only"
@@ -97,6 +108,10 @@
           <svg class="ui-icon" aria-hidden="true">
             <use href="#i-undo"></use></svg
           ><span>撤销</span></button
+        ><button id="historyToggle" class="quick" type="button" aria-label="历史操作"
+           title="历史操作" aria-controls="undoHistory" aria-haspopup="dialog" popovertarget="undoHistory">
+          <svg class="ui-icon" aria-hidden="true" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg>
+        </button
         ><button
           id="redo"
           class="quick icon-only"
@@ -109,10 +124,13 @@
         </button>
       </div>
       <div class="document-info">
-        <button id="docname" class="docname">课件库</button
+        <button id="docname" class="docname">幻灯片库</button
         ><span id="saved" class="saved" role="status"></span>
       </div>
       <div class="quick-group end">
+        <button class="quick" popovertarget="fileChanges" aria-label="文件变动" title="文件变动（Ctrl+J）">
+          <svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 1.5 7M3 4v6h6M12 7v6l3 2"/></svg><span>文件变动</span>
+        </button>
         <button id="settings" class="quick" aria-label="设置" title="设置">
           <svg class="ui-icon" aria-hidden="true">
             <use href="#i-settings"></use></svg
@@ -121,7 +139,7 @@
           id="export"
           class="quick"
           aria-label="导出"
-          title="导出 HTML 或课件包"
+          title="导出 HTML 或幻灯片包"
         >
           <svg class="ui-icon" aria-hidden="true">
             <use href="#i-export"></use></svg
@@ -143,7 +161,7 @@
         <div class="rail-head">
           <b>幻灯片</b>
           <div class="grow"></div>
-          <button id="search" title="搜索课件" aria-label="搜索课件">⌕</button
+          <button id="search" title="搜索幻灯片" aria-label="搜索幻灯片">⌕</button
           ><button id="addpage" title="添加幻灯片" aria-label="添加幻灯片">
             ＋
           </button>
@@ -158,37 +176,16 @@
       </aside>
       <section class="desk">
         <div class="tools" aria-label="画布工具">
-          <button
-            id="selectTool"
-            title="选择与拖动（Alt 暂停吸附）"
-            aria-pressed="true"
-            class="chosen"
-          >
-            <svg
-              viewBox="0 0 20 20"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linejoin="round"
-              stroke-linecap="round"
-              aria-hidden="true"
-            >
-              <path d="m4 3 13 9-7 1-3 6z" /></svg
-            ><span>选择</span></button
-          ><button id="regionTool" aria-pressed="false" title="圈选区域反馈">
-            <svg
-              viewBox="0 0 20 20"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linejoin="round"
-              stroke-linecap="round"
-              aria-hidden="true"
-            >
-              <path d="M4 8V4h4m4 0h4v4m0 4v4h-4m-4 0H4v-4" /></svg
-            ><span>圈选</span></button
-          ><i></i
-          ><button id="textTool" aria-label="文本" title="插入文本框">
+          <div class="selection-switch" role="group" aria-label="框选方式">
+            <button id="selectTool" aria-pressed="true" aria-label="左键框选" title="在空白处按住左键拖动框选；拖动对象可移动它">
+              <svg aria-hidden="true"><use href="#i-box-select"/></svg><span>左键<span>框选</span></span>
+            </button>
+            <button id="regionTool" aria-pressed="false" aria-label="右键框选" title="从画布任意位置按住右键拖动框选">
+              <svg aria-hidden="true"><use href="#i-box-select"/></svg><span>右键<span>框选</span></span>
+            </button>
+          </div>
+          <i></i>
+          <button id="textTool" aria-label="文本" title="插入文本框">
             <svg
               viewBox="0 0 20 20"
               fill="none"
@@ -203,7 +200,7 @@
           ><button
             id="shapeTool"
             aria-label="插入"
-            title="插入形状、公式或互动演示"
+            title="插入常用形状、表格或公式"
           >
             <svg
               viewBox="0 0 20 20"
@@ -397,6 +394,10 @@
     <script src="/player.js"></script>
     <script src="/effect-icons.js"></script>
     <script src="/effect-gallery.js"></script>
+    <section id="undoHistory" popover="auto" role="dialog" aria-labelledby="historyTitle">
+      <header><h2 id="historyTitle">历史操作</h2><span id="historyCount"></span></header>
+      <div id="historySteps"></div>
+    </section>
     <script src="/workspace.js"></script>
     <script src="/session-dock.js"></script>
     <script src="/editor.js"></script>

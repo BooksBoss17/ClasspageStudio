@@ -146,7 +146,7 @@ const SessionDock = (() => {
       }));
     } else {
       if(moved){
-        body.append(nodes("p","原绑定已在其他窗口变更。可重新配对，或将后续留言发送到此课件的普通待办。","minor"));
+        body.append(nodes("p","原绑定已在其他窗口变更。可重新配对，或将后续留言发送到此幻灯片的普通待办。","minor"));
         body.append(action("使用普通待办",()=>{moved=false;renderDock(true);paintDialog();}));
       }
       body.append(nodes("p","将提示词粘贴到想绑定的聊天。该聊天需要接入同一工作区的可页 MCP。","minor"));
@@ -159,7 +159,7 @@ const SessionDock = (() => {
       },"primary"));
       if(link)body.append(action("取消配对",async()=>{await post("disconnect",{link:link.id});code=null;await refresh();}));
       if(!link && candidates.length) {
-        const group=section(body,"接回此课件的既有会话");
+        const group=section(body,"接回此幻灯片的既有会话");
         for(const c of candidates)group.append(action("接回 "+(c.label||c.host),async()=>{
           if(!window.confirm("将此绑定和它的留言接到当前对话框？原窗口将停止接收。"))return;
           await post("recover",{link:c.id});candidates=[];await refresh();
