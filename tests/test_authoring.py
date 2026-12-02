@@ -1,0 +1,116 @@
+import io
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from agent_worker import process_one
+from deck import Conflict, slide, uid
+from mcp_stdio import TOOLS
+from studio import agent_call
+from store import Store
+import session_link
+
+
+class AuthoringTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.store = Store(Path(work.name) / "library.sqlite")
+        self.created = agent_call(self.store, "create", {"title": "试稿", "width": 800, "height": 800})
+        self.key = self.created["id"]
+        self.new_page = [{"path": ["slides", "second"], "value": slide("第二页")},
+                         {"path": ["order"], "value": ["p1", "second"]}]
+
+    def feedback(self, scope=None):
+        ctx = {"slide": "p1", "selection": [], "region": [15, 20, 180, 96], "step": 0}
+        if scope is not None:
+            ctx["scope"] = scope
+        state = self.store.state(self.key)
+        self.store.transact(self.key, dict(op="comment", request=uid(), base=state["revision"],
+                            context=ctx, message="制作演示"))
+        return self.store.state(self.key)["feedback"][-1]
+
+    def run_model(self, feedback, edits):
+        def complete(request, timeout):
+            messages = json.loads(request.data)["messages"]
+            self.model_context = json.loads(messages[1]["content"])
+            self.system = messages[0]["content"]
+            result = json.dumps({"reply": "已处理", "edits": edits})
+            return io.BytesIO(json.dumps({"choices": [{"message": {"content": result}}]}).encode())
+
+        with patch("agent_worker.urlopen", side_effect=complete):
+            process_one(self.store, self.key, feedback, "http://localhost", "fixture", "")
+
+    def test_mcp_contract_is_early_and_shared(self):
+        guide = self.created["authoring"]
+        self.assertEqual(guide, agent_call(self.store, "catalog", {"section": "authoring", "id": self.key}))
+        self.assertEqual(guide["canvas"], {"width": 800, "height": 800})
+        self.assertEqual(guide["componentExample"]["h"], 800)
+        self.assertEqual(agent_call(self.store, "inspect", {"id": self.key, "slide": "p1"})["canvas"], guide["canvas"])
+        self.assertEqual(len(TOOLS), 14)
+        manifest = json.loads((Path(__file__).resolve().parents[1] / "plugin/tools.json").read_bytes())
+        self.assertEqual(manifest, [{"name":"studio_"+k, "description":desc, "inputSchema":schema}
+                                    for k,(desc,schema) in TOOLS.items()])
+        with self.assertRaises(ValueError):
+            agent_call(self.store, "create", {"title":"无效", "height": -1})
+
+    def test_api_deck_and_legacy_page_scopes(self):
+        self.run_model(self.feedback("deck"), self.new_page)
+        self.assertEqual(self.store.state(self.key)["deck"]["order"], ["p1","second"])
+        self.assertIn("整稿", self.system)
+        self.assertIn("deck", self.model_context)
+        for scope in (None, "page", "scene"):
+            with self.subTest(scope=scope), self.assertRaisesRegex(ValueError, "当前页"):
+                self.run_model(self.feedback(scope), [{"path":["slides","second","title"],"value":"越界"}])
+            self.assertNotIn("deck", self.model_context)
+            self.assertEqual(self.model_context["canvas"], {"width":800, "height":800})
+            self.assertEqual(self.model_context["context"]["region"], [15,20,180,96])
+        with self.assertRaises(ValueError):
+            self.feedback("unexpected")
+
+    def test_api_uses_the_revision_at_send_time(self):
+        feedback = self.feedback("deck")
+        self.store.transact(self.key, dict(op="edit", request=uid(), base=1,
+                            edits=[{"path":["slides","p1","title"],"value":"人的修改"}]))
+        with self.assertRaises(Conflict):
+            self.run_model(feedback, [{"path":["slides","p1","title"],"value":"模型修改"}])
+        self.assertEqual(self.store.state(self.key)["deck"]["slides"]["p1"]["title"],"人的修改")
+
+    def test_model_format_repair_is_bounded_and_atomic(self):
+        feedback = self.feedback("deck")
+        first = '{"edits":[{"path":["order"],"value":["missing"]}],"reply":"尝试"}'
+        good = json.dumps({"edits": self.new_page, "reply": "完成"})
+        def response(text):
+            return io.BytesIO(json.dumps({"choices":[{"message":{"content":text}}]}).encode())
+        with patch("agent_worker.urlopen",side_effect=[response(first),response(good)]) as mock:
+            process_one(self.store,self.key,feedback,"http://localhost","test","")
+            self.assertEqual(len(json.loads(mock.call_args.args[0].data)["messages"]),4)
+        self.assertEqual(self.store.state(self.key)["deck"]["order"],["p1","second"])
+        feedback = self.feedback("scene")
+        with patch("agent_worker.urlopen",side_effect=[response("invalid"),response("invalid")]) as mock:
+            process_one(self.store,self.key,feedback,"http://localhost","test","")
+            self.assertEqual(mock.call_count,2)
+        self.assertEqual(self.store.state(self.key)["feedback"][-1]["state"],"needs_input")
+        self.assertEqual(self.store.state(self.key)["deck"]["order"],["p1","second"])
+
+    def test_bound_session_preserves_scope_and_idempotent_reply(self):
+        room = uid()
+        paired = session_link.pair(self.store, session_link.issue(self.store,self.key,room)["code"], "DSH")
+        cred = paired["credential"]
+        ctx = {"slide":"p1","selection":[],"scope":"deck"}
+        fid = session_link.send(self.store, self.key, room, paired["link"], uid(), "整稿", 0, ctx)["id"]
+        item = session_link.receive(self.store, cred, 0)
+        self.assertEqual(item["authoring"], self.created["authoring"])
+        self.assertEqual(item["pages"], [{"id":"p1","title":"第一页"}])
+        result = session_link.reply(self.store,cred,fid,"完成",edits=self.new_page)
+        self.assertEqual(result,session_link.reply(self.store,cred,fid,"完成",edits=self.new_page))
+        del ctx["scope"]
+        fid = session_link.send(self.store,self.key,room,paired["link"],uid(),"修字",result["revision"],ctx)["id"]
+        self.assertNotIn("authoring",session_link.receive(self.store,cred,0))
+        with self.assertRaisesRegex(ValueError,"当前页"):
+            session_link.reply(self.store,cred,fid,"越界",edits=self.new_page)
+

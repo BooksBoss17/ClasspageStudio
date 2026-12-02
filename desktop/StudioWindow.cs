@@ -23,8 +23,36 @@ internal sealed class StudioWindow : Form
     private TaskCompletionSource<bool> pendingSave;
     private bool savingScreenshot;
     private bool choosingCopy;
+    private bool configuringHost;
     private string presentationKey;
     private readonly string route;
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window,out uint pid);
+
+    protected override void WndProc(ref System.Windows.Forms.Message m)
+    {
+        // The foreground editor transfers focus only for its own delivery helper and a local WorkBuddy window.
+        if(m.Msg==0x8052 && backend!=null && !player && m.LParam.ToInt64()==backend.WindowToken && GetForegroundWindow()==Handle) {
+            uint pid;GetWindowThreadProcessId(m.WParam,out pid);
+            try {
+                using(var app=System.Diagnostics.Process.GetProcessById((int)pid)) {
+                    string path=app.MainModule.FileName;
+                    string[] roots={Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs")};
+                    if(app.ProcessName=="WorkBuddy-app" && app.MainWindowHandle==m.WParam &&
+                        roots.Any(root=>path.StartsWith(Path.Combine(root,"WorkBuddy")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))) {
+                        var target=m.WParam;
+                        // Leave the synchronous cross-process message before changing foreground ownership.
+                        BeginInvoke(new Action(()=>{if(GetForegroundWindow()==Handle)SetForegroundWindow(target);}));
+                        m.Result=new IntPtr(1);
+                    }
+                }
+            } catch(System.ComponentModel.Win32Exception) {} catch(ArgumentException) {} catch(InvalidOperationException) {}
+            return;
+        }
+        base.WndProc(ref m);
+    }
 
     internal StudioWindow(Backend backend, bool player, StudioWindow editor)
     {
@@ -201,6 +229,31 @@ internal sealed class StudioWindow : Form
         string msg;
         try { msg = e.TryGetWebMessageAsString(); } catch (ArgumentException) { return; }
         if (!player) {
+            if(msg=="workbuddy-delivery-focus") { backend.AllowWindowDelivery(); return; }
+            var setup=Regex.Match(msg,"^configure-host:(dsh|workbuddy|codex):([0-9a-f]{32})$");
+            if(setup.Success) {
+                var host=setup.Groups[1].Value;
+                string error=null;
+                if(configuringHost)error="正在配置另一个软件";
+                else {
+                    configuringHost=true;
+                    try {
+                        var root=AppDomain.CurrentDomain.BaseDirectory;
+                        var info=new System.Diagnostics.ProcessStartInfo(Path.Combine(root,"runtime","python.exe"),
+                            "-B -X utf8 \""+Path.Combine(root,"setup","agents.py")+"\" connect "+host) {
+                            UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=root
+                        };
+                        using(var task=System.Diagnostics.Process.Start(info)) {
+                            await Task.Run(()=>task.WaitForExit());
+                            if(task.ExitCode!=0)error="配置未完成，请检查宿主中已有的服务及权限";
+                        }
+                    } catch(Exception ex) {error=ex.Message;}
+                    finally {configuringHost=false;}
+                }
+                if(!IsDisposed)web.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(
+                    new {type="host-configured",request=setup.Groups[2].Value,error}));
+                return;
+            }
             var copy = Regex.Match(msg, "^save-as:([0-9a-f]{32}):([0-9]{1,10})$");
             if (copy.Success && !choosingCopy) {
                 choosingCopy = true;

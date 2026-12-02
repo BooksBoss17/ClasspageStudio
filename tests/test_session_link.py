@@ -51,6 +51,44 @@ class SessionLinks(unittest.TestCase):
         self.assertNotIn(latest["code"],vals.values())
         self.assertNotIn(next(x for x in results if x)["credential"],vals.values())
 
+    def test_reopen_migrates_existing_chat_and_disconnect_revokes_pending_delivery(self):
+        original=self.bind()
+        first,second=uid(),uid()
+        room=sl.editor_room(self.db,self.key,first)["room"]
+        self.assertEqual(room,self.room)
+        other=sl.editor_room(self.db,self.key,second)["room"]
+        self.assertNotEqual(other,room)
+        self.assertEqual(sl.status(self.db,self.key,other,include_recoverable=True)["recoverable"][0]["id"],original["link"])
+        sl.room_lease(self.db,self.key,room,first,release=True)
+        reopened=Store(self.db.path)
+        self.assertEqual(sl.editor_room(reopened,self.key,uid())["room"],room)
+        self.send(original)
+        sl.disconnect_saved(reopened,self.key,original["link"])
+        self.assertEqual(sl.status(self.db,self.key,room)["messages"][0]["state"],"cancelled")
+        with self.assertRaises(ValueError):sl.receive(self.db,original["credential"],0)
+
+    def test_window_notification_is_eligible_as_soon_as_send_commits(self):
+        import threading
+        import codex_notify
+        grant=sl.issue(self.db,self.key,self.room,notify_host="workbuddy")
+        link=sl.pair(self.db,grant["code"],"WorkBuddy")
+        self.send(link)
+        stop=threading.Event();incoming=threading.Event();called=threading.Event()
+        def accept(mode,proof,message,label):
+            called.set()
+            return "sent"
+        with patch.object(codex_notify,"workbuddy",side_effect=accept) as target:
+            worker=threading.Thread(target=codex_notify.watch,args=(self.db,stop,incoming))
+            worker.start()
+            try:
+                incoming.set()
+                self.assertTrue(called.wait(1))
+            finally:
+                stop.set();incoming.set();worker.join(2)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(target.call_count,1)
+        self.assertEqual(sl.status(self.db,self.key,self.room)["messages"][0]["wake"],"sent")
+
     def test_isolated_queue_frozen_context_recovery_and_reply(self):
         a=self.bind();other=self.bind(uid());req=uid()
         fid=self.send(a,req=req);self.assertEqual(fid,self.send(a,req=req))

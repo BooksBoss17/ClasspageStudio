@@ -3,7 +3,7 @@
 AppId=ClasspageStudio.Desktop
 ChangesAssociations=yes
 AppName={#Product}
-AppVersion=1.5.0
+AppVersion=1.6.1
 AppPublisher=BooksBoss17
 AppPublisherURL=https://github.com/BooksBoss17/Keye
 AppSupportURL=https://github.com/BooksBoss17/Keye/issues
@@ -46,6 +46,7 @@ Root: HKCU; Subkey: "Software\Classes\ClasspageStudio.Slide"; ValueType: string;
 Root: HKCU; Subkey: "Software\Classes\ClasspageStudio.Slide\DefaultIcon"; ValueType: string; ValueData: """{app}\Keye.exe"",0"
 Root: HKCU; Subkey: "Software\Classes\ClasspageStudio.Slide\shell"; ValueType: string; ValueData: "open"
 Root: HKCU; Subkey: "Software\Classes\ClasspageStudio.Slide\shell\open\command"; ValueType: string; ValueData: """{app}\Keye.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.html\OpenWithProgids"; ValueType: string; ValueName: "ClasspageStudio.Slide"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\Classes\.htmlppt\OpenWithProgids"; ValueType: string; ValueName: "ClasspageStudio.Slide"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\Classes\.htmlppt"; ValueType: string; ValueData: "ClasspageStudio.Slide"; Flags: createvalueifdoesntexist uninsdeletekeyifempty
 

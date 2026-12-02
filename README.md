@@ -6,6 +6,8 @@ Windows x64 安装包和 SHA-256 校验文件见 [GitHub Releases](https://githu
 
 点“打开文件”可以将自包含的普通 HTML 作为一张网页幻灯片打开，保留网页布局和交互，较长的网页可在画布内滚动。图片、样式与脚本应嵌入 HTML；隔离视口不会替网页加载外部网站或旁边的文件。原生可页 HTML 和 HTMLPPT 仍按原有页序及对象结构编辑。
 
+在可页内，使用 `localStorage` 保存的实验记录、草稿等数据存入本机幻灯片库，按文稿和网页分别保存。放映和编辑共用这份记录，同机重新打开会恢复。导出、复制或另存为幻灯片时，文件只携带网页模板；另一台电脑首次打开时从模板的初始状态开始。
+
 本机 HTML 课件工作台。教师和 agent 可以同时编辑同一份文稿，按对象、页码或放映步骤留下意见。导出的同名 HTML 内嵌课件数据、播放器与素材，可在浏览器离线放映，也可重新导入编辑。
 
 官网页面及部署说明见 [site/](site/) 与 [site-tools/](site-tools/README.md)。
@@ -13,6 +15,8 @@ Windows x64 安装包和 SHA-256 校验文件见 [GitHub Releases](https://githu
 ## 使用
 
 双击可页幻灯片（`.htmlppt`）即可进入可页编辑器。点“放映”从当前页全屏播放，按 Esc 返回编辑器。分享给浏览器用户时，可在“导出”中选择 HTML。
+
+安装 Windows 版后，也可以在资源管理器中右键点击 `.html` 文件，选择“打开方式 → 可页”。
 
 Windows x64 安装版会先检测 .NET Framework 4.8 与 WebView2 Runtime，缺少时使用微软联网安装组件补装。应用安装在当前用户的 `%LOCALAPPDATA%\Programs\Keye`，升级沿用原安装目录，数据默认存入 `%LOCALAPPDATA%\ClasspageStudio`。安装时可勾选本机已检测到的 Codex、DeepSeek Harness 桌面版和 WorkBuddy。首次使用 Agent 时刷新工具清单，WorkBuddy 在“自定义连接器”中信任 classpage，然后把操作台生成的配对提示词粘贴到目标聊天。后装 Agent 时可再次运行安装程序勾选接入。
 
@@ -35,6 +39,12 @@ Windows 上安装 Python 3.11 或更新版本，双击 `Keye.cmd`。不指定文
 
 ## Agent 接入
 
+生成的数学公式使用 OMML。原生公式的分子和分母分别写在 `m:f` 的 `m:num`、`m:den` 中；在编辑器直接键入 `a/b` 也会转换为这种结构。互动组件的静态公式可内嵌 OMML 公式块，动态值通过 `window.studioFormula(omml)` 渲染。两种方式均可离线显示。
+
+协作输入框可选择「当前页修改」「整稿创作」或「AI 自定义场景」。整稿创作可以增减页面和调整整份文稿。处理文字、排版等局部请求时选择当前页。要给已有对象或一个空白范围设计场景，先点选对象或拖出框选范围，再点动画窗格里的「AI 自定义」，输入要求后发送。也可以直接为整页设计场景。
+
+用 MCP 制作新文稿时，`studio_create` 返回实际画布、分镜与 HTML 建模指引和对象结构示例。可指定 `width`、`height`。已有文稿用 `studio_catalog(section="authoring", id=文稿ID)` 获取同一份指引。根据目标先规划各页，再在画布上构造数据图形、互动或三维场景，最后编排放映步骤和验证离线交付。
+
 底部协作输入框接受文件拖放和多选。桌面版直接插入本机原文件路径，点击发送后与留言和选区一起交给 Agent。浏览器版经确认将文件保存在当前课件库的 `feedback-files` 目录中，再插入副本路径；也可直接粘贴原路径。
 
 **MCP**。使用 stdio 注册如下命令。所有客户端的 `--home` 指向同一目录即可同步。命令名和路径应按机器调整。
@@ -50,15 +60,19 @@ Windows 上安装 Python 3.11 或更新版本，双击 `Keye.cmd`。不指定文
 }
 ```
 
-打开课件，在下方选择 **绑定已有会话 → 生成配对提示词 → 复制配对提示词**，粘贴到想协作的那条聊天。首次接入时，展开“查看本机 MCP 配置”，复制带本机完整路径的 JSON 或 Codex TOML，并在宿主加载该服务后进行配对。每个窗口可独立绑定，一个配对码有效十分钟，只能兑换一次。关闭窗口后，可在同一课件的绑定面板中接回原聊天。断开会撤销凭据，并取消该绑定的未完成留言。
+在编辑器下方点 **连接模型**，默认打开 **连接 Agent 软件**。选好软件后，可在 Windows 安装版点“授权连接并复制指令”。可页先检查已有服务，再为所选软件补充本机配置。WorkBuddy 首次使用时在“插件 → 我的 → 添加 → 自定义连接器”中信任 classpage。将连接指令粘贴到目标聊天即可配对。每个配对码有效十分钟，只能使用一次。
 
-在画布上点选对象、框选区域或直接对整页发送留言。操作台记录发送时的课件版本、页面、选区和放映步。绑定聊天通过 `studio_session_receive` 获取留言，通过 `studio_session_ack` 确认收件，通过 `studio_session_reply` 一次写入回复和可选的页面修改。工具等待最长 45 秒，可以续等。宿主回合已结束时留言保存在本机，恢复该聊天后可继续领取。历史版本的画面可用 `studio_snapshot` 指定 `revision` 查看。
+绑定跟随这份幻灯片保存。重新打开可页会恢复可用的绑定，两个同时打开的窗口可以各自配对。在连接面板中能查看和断开会话。断开会撤销凭据，并取消该绑定尚未完成的留言。
 
-Codex 可在绑定时附上准确线程 ID，然后在绑定面板启用“Codex 空闲唤醒”。需有 Node 22 或更新版本，并能通过本机 `codex app-server proxy` 访问同一条已加载线程；已有回环 WebSocket 的安装也可在启动操作台前设置 `CLASSPAGE_CODEX_WS`。可页验证该线程中粘贴的本次配对码，空闲时向原线程发一条领取提醒。实际送达以 MCP 回执为准。WorkBuddy、DSH 及普通 MCP 客户端使用会话主动等待和续领。
+可页记录发送时的页面、选区、动画步和修订。收到通知的会话调用 `studio_session_receive`（`timeout: 0`）取件、`studio_session_ack` 确认，再用 `studio_session_reply` 提交回复与修改。回合结束后模型可空闲。处理记录显示实际收件和回写状态。
+
+- **DeepSeek Harness** 使用可页随附的 DSH 投递插件。首次配置后刷新桌面宿主，必要时在空闲时重新打开 DSH。聊天用原绑定凭据调用 `keye_enable_delivery`，DSH 将它关联到真实的会话 ID。新留言由宿主投递到该会话。
+- **WorkBuddy（Windows）** 可在配对时启用窗口投递，也可在面板里单独启停。保留目标聊天在 WorkBuddy 窗口中。可页校验配对指令、前台窗口和空白草稿，通过桌面输入框发送一条取件提醒。聊天忙碌、用户正在输入或无法确认目标时，留言保留。手工取件可使用面板中的接续指令。
+- **Codex** 可以附上准确线程 ID，在面板启用原有的空闲唤醒。需要 Node 22 或更新版本及能访问同一线程的本机 `codex app-server proxy`，也可使用已有的回环 `CLASSPAGE_CODEX_WS`。其他 MCP 宿主可手动取件。
 
 通用课件待办可通过 `studio_library`、`studio_feedback`、`studio_inspect` 和 `studio_edit` 处理。编辑器在已绑定的窗口中将新留言专送绑定会话。
 
-**模型消费者**。在当前课件“协作 → 连接 Agent 模型”选择一个本地或 HTTPS 的 Chat Completions 兼容接口。启用后，当前课件待办、选区与对应页的对象数据会发给该接口。密钥仅留在本次服务内存。后台失败保留待办。也可单独运行 `studio.py agent`，通过 `CLASSPAGE_BASE_URL`、`CLASSPAGE_MODEL` 与可选的 `CLASSPAGE_API_KEY` 配置；CLI 常驻消费者处理指定工作区所有课件的待办。可视化复查由具有图像能力的 MCP agent 通过快照完成。
+**模型消费者**。在当前幻灯片“连接模型 → 连接 API”选择一个本地或 HTTPS 的 Chat Completions 兼容接口。启用后，当前课件待办、选区与对应页的对象数据会发给该接口。密钥仅留在本次服务内存。后台失败保留待办。也可单独运行 `studio.py agent`，通过 `CLASSPAGE_BASE_URL`、`CLASSPAGE_MODEL` 与可选的 `CLASSPAGE_API_KEY` 配置；CLI 常驻消费者处理指定工作区所有课件的待办。可视化复查由具有图像能力的 MCP agent 通过快照完成。
 
 **无界面编辑与 PPT 导入**。同名 CLI 动作用 `--args 文件.json` 接收 UTF-8 JSON，例如 `python -X utf8 studio.py --home <目录> import --args input.json`，参数为 `{"path":"课件绝对路径"}`。进程返回课件 ID。先导入、审查、编辑和预览，再调用 `studio_export` 或 `studio_package`，传入课件 ID 与现有输出目录。PPT 导入工作流可在隔离暂存目录使用这些入口，再按知识库规则备份原件、审核和发布。既有知识库静态 HTML 可连同其 images 目录迁入，其已扁平化画面按整页图层恢复。
 

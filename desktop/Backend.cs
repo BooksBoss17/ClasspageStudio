@@ -14,6 +14,14 @@ internal sealed class Backend : IDisposable
     internal string SaveSecret { get; private set; }
     internal string Deck { get; private set; }
     private Process process;
+    internal readonly long WindowToken=BitConverter.ToInt64(Guid.NewGuid().ToByteArray(),0);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool AllowSetForegroundWindow(int processId);
+
+    internal void AllowWindowDelivery()
+    {
+        if(process!=null && !process.HasExited) AllowSetForegroundWindow(process.Id);
+    }
 
     internal async Task Start(string home, string file)
     {
@@ -26,6 +34,7 @@ internal sealed class Backend : IDisposable
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
         };
+        info.EnvironmentVariables["KEYE_WINDOW_DELIVERY_TOKEN"]=WindowToken.ToString(System.Globalization.CultureInfo.InvariantCulture);
         process = Process.Start(info);
         var error = process.StandardError.ReadToEndAsync();
         var handshake = process.StandardOutput.ReadLineAsync();

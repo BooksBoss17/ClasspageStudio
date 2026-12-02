@@ -47,6 +47,7 @@ $app = [IO.Directory]::CreateDirectory((Join-Path $stage 'app')).FullName
 Get-ChildItem -LiteralPath $src -File | Where-Object { $_.Extension -in '.py','.ps1','.cs' } | Copy-Item -Destination $app
 foreach ($name in 'ui','templates') {Copy-Item -LiteralPath (Join-Path $src $name) -Destination $app -Recurse}
 Copy-Item -LiteralPath (Join-Path $src 'codex_wake.cjs') -Destination $app
+Copy-Item -LiteralPath (Join-Path $src 'dsh_wake.cjs') -Destination $app
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.md') -Destination $stage
 foreach ($name in 'LICENSE','NOTICE','THIRD_PARTY_NOTICES.md') {
     $notice = Join-Path $src $name
@@ -55,7 +56,17 @@ foreach ($name in 'LICENSE','NOTICE','THIRD_PARTY_NOTICES.md') {
 }
 $refs = @('/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll','/reference:System.Web.Extensions.dll',
     ('/reference:' + (Join-Path $stage 'Microsoft.Web.WebView2.Core.dll')),('/reference:' + (Join-Path $stage 'Microsoft.Web.WebView2.WinForms.dll')))
-$sources = Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' -File | ForEach-Object FullName
+$deliverySource = Join-Path $PSScriptRoot 'WorkBuddyDelivery.cs'
+$interop = Join-Path $stage 'KeyeAutomation.dll'
+$importer = Join-Path $stage 'ImportUIAutomation.exe'
+& $compiler /nologo ("/out:" + $importer) (Join-Path $PSScriptRoot 'setup/ImportUIAutomation.cs')
+if ($LASTEXITCODE) { throw 'Cannot build UI Automation type importer' }
+& $importer $interop
+if ($LASTEXITCODE) { throw 'Cannot import Windows UI Automation types' }
+& $compiler /nologo /target:exe /platform:x64 /optimize+ /codepage:65001 ("/out:" + (Join-Path $app 'WorkBuddyDelivery.exe')) ("/link:" + $interop) $deliverySource
+if ($LASTEXITCODE) {throw 'Compilation failed: WorkBuddy delivery'}
+Remove-Item -LiteralPath $importer,$interop
+$sources = Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' -File | Where-Object FullName -ne $deliverySource | ForEach-Object FullName
 $opts = @('/nologo','/target:winexe','/platform:x64','/optimize+','/utf8output','/codepage:65001',
     ('/win32manifest:' + (Join-Path $PSScriptRoot 'app.manifest')),('/win32icon:' + (Join-Path $PSScriptRoot 'studio.ico')),
     ('/out:' + (Join-Path $stage 'Keye.exe')))

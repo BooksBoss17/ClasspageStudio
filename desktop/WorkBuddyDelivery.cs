@@ -1,0 +1,171 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using KeyeAutomation;
+
+// Optional desktop delivery through WorkBuddy's visible, verified conversation.
+// Type one text-only batch after verifying foreground, focus, pairing proof and an empty draft.
+internal static class WorkBuddyDelivery
+{
+    static readonly IUIAutomation Uia=(IUIAutomation)new CUIAutomation8();
+    const int Edit=50004, Button=50000, Text=50020;
+    static IUIAutomationElement[] Find(IUIAutomationElement root,int type)
+    {
+        var cache=Uia.CreateCacheRequest();
+        cache.AddProperty(30005); // Name
+        var items=root.FindAllBuildCache(TreeScope.TreeScope_Descendants,Uia.CreatePropertyCondition(30003,type),cache);
+        return Enumerable.Range(0,items.Length).Select(i=>items.GetElement(i)).ToArray();
+    }
+    static string Hash(string value)
+    {
+        using(var sha = SHA256.Create())
+            return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(value))).Replace("-","").ToLowerInvariant();
+    }
+    static bool HasProof(IUIAutomationElement root, string digest)
+    {
+        foreach(var text in Find(root,Text)) {
+            string value=text.CachedName ?? "";
+            if(value.IndexOf("CP-",StringComparison.Ordinal)<0 && value.IndexOf("可页有新留言（",StringComparison.Ordinal)<0) continue;
+            var parent = Uia.ControlViewWalker.GetParentElement(text);
+            bool inComposer=false;
+            for(int depth=0;parent!=null && depth<32 && Uia.CompareElements(parent,root)==0;depth++) {
+                if(parent.CurrentControlType==Edit) { inComposer=true; break; }
+                parent=Uia.ControlViewWalker.GetParentElement(parent);
+            }
+            if(inComposer) continue;
+            foreach(Match proof in Regex.Matches(value,@"\b(CP-(?:[0-9A-F]{4}-){2}[0-9A-F]{4})\b|可页有新留言（([a-f0-9]{32})）")) {
+                string token=proof.Groups[1].Success?proof.Groups[1].Value:proof.Groups[2].Value;
+                if(digest.Split(',').Contains(Hash(token)))return true;
+            }
+        }
+        return false;
+    }
+    static string Clean(string value) { return (value ?? "").Replace("\ufeff","").Replace("\u200b","").Trim(); }
+    static bool Empty(string value)
+    {
+        value=Clean(value);
+        return value=="" || value=="今天帮你做些什么？@ 添加上下文，/调用技能与指令";
+    }
+    // Windows x64 INPUT has a 32-byte union aligned to 8 bytes.
+    [StructLayout(LayoutKind.Explicit,Size=40)] struct Input {
+        [FieldOffset(0)] public uint kind;
+        [FieldOffset(10)] public ushort unicode;
+        [FieldOffset(12)] public uint flags;
+    }
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint process);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr window,uint message,IntPtr wParam,IntPtr lParam,uint flags,uint timeout,out IntPtr result);
+    [DllImport("user32.dll",SetLastError=true)] static extern uint SendInput(uint count,Input[] entries,int size);
+    static bool EnterText(IntPtr window,IUIAutomationElement composer,string text)
+    {
+        IntPtr previous=GetForegroundWindow();
+        if(previous!=window && !SetForegroundWindow(window)) {
+            long token;
+            if(KeyeIsForeground() && Int64.TryParse(Environment.GetEnvironmentVariable("KEYE_WINDOW_DELIVERY_TOKEN"),out token)) {
+                IntPtr result;SendMessageTimeout(previous,0x8052,window,new IntPtr(token),2,1200,out result);
+            }
+            composer.SetFocus();
+            for(int i=0;i<16 && GetForegroundWindow()!=window;i++)Thread.Sleep(40);
+            if(GetForegroundWindow()!=window)return false;
+        }
+        composer.SetFocus();
+        for(int i=0;i<10 && Uia.CompareElements(Uia.GetFocusedElement(),composer)==0;i++)Thread.Sleep(40);
+        var inputs=new Input[text.Length*2];
+        for(int i=0;i<text.Length;i++) {
+            inputs[i*2]=new Input {kind=1,unicode=text[i],flags=4};
+            inputs[i*2+1]=new Input {kind=1,unicode=text[i],flags=6};
+        }
+        var value=composer.GetCurrentPattern(10002) as IUIAutomationValuePattern;
+        if(value==null || !Empty(value.CurrentValue) || Uia.CompareElements(Uia.GetFocusedElement(),composer)==0 ||
+            GetForegroundWindow()!=window)return false;
+        // One batch contains text only; submission is a separately verified, targeted Invoke.
+        return SendInput((uint)inputs.Length,inputs,Marshal.SizeOf(typeof(Input)))==inputs.Length;
+    }
+    static bool KeyeIsForeground()
+    {
+        uint pid;GetWindowThreadProcessId(GetForegroundWindow(),out pid);
+        if(pid==0)return false;
+        using(var app=Process.GetProcessById((int)pid))
+            return app.ProcessName=="Keye" || app.ProcessName=="ClasspageStudio";
+    }
+    static bool OpenNamedChat(IUIAutomationElement root,string title,string proof)
+    {
+        if(String.IsNullOrWhiteSpace(title) || title.Length>80 || !KeyeIsForeground())return false;
+        // Do not navigate away from a draft or a running task.
+        var buttons=Find(root,Button);
+        if(buttons.Any(x=>x.CachedName=="停止" && x.CurrentIsOffscreen==0))return false;
+        foreach(var field in Find(root,Edit).Where(x=>x.CurrentIsOffscreen==0)) {
+            var value=field.GetCurrentPattern(10002) as IUIAutomationValuePattern;
+            if(value==null || !Empty(value.CurrentValue))return false;
+        }
+        string pattern="^"+Regex.Escape(title)+@"\s+(刚刚|昨天|前天|\d+\s*(分钟|小时|天|周|个月|月|年)前)$";
+        var candidates=buttons.Where(x=>x.CurrentIsOffscreen==0 && Regex.IsMatch(x.CachedName??"",pattern)).ToArray();
+        if(candidates.Length!=1)return false;
+        var open=candidates[0].GetCurrentPattern(10000) as IUIAutomationInvokePattern;
+        if(open==null)return false;
+        open.Invoke();
+        for(int i=0;i<5;i++){
+            Thread.Sleep(120);
+            if(HasProof(root,proof))return true;
+        }
+        return false;
+    }
+    static string Deliver(string[] args)
+    {
+        if((args.Length!=3 && args.Length!=4) || !Regex.IsMatch(args[1],"^[0-9a-f]{64}(,[0-9a-f]{64}){0,4}$") ||
+           !Regex.IsMatch(args[2],"^[a-zA-Z0-9_-]{1,64}$")) return "unavailable";
+        string[] roots={ Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)+@"\Programs" };
+        foreach(var proc in Process.GetProcessesByName("WorkBuddy-app")) using(proc) {
+            if(proc.MainWindowHandle==IntPtr.Zero) continue;
+            string bin=Path.GetFullPath(proc.MainModule.FileName);
+            if(!roots.Any(path=>bin.StartsWith(Path.Combine(path,"WorkBuddy")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)))continue;
+            var root=Uia.ElementFromHandle(proc.MainWindowHandle);
+            if(!HasProof(root,args[1]) && !(args[0]=="notify" && args.Length==4 && OpenNamedChat(root,args[3],args[1]))) continue;
+            if(args[0]=="verify")return "verified";
+            if(args[0]!="notify")return "unavailable";
+            var composers=Find(root,Edit).Where(x=>x.CurrentIsEnabled!=0 && x.CurrentIsOffscreen==0 && x.CurrentIsPassword==0).ToArray();
+            var send=Find(root,Button).Where(x=>x.CachedName=="发送" && x.CurrentIsOffscreen==0).ToArray();
+            if(composers.Length!=1 || send.Length!=1)return "busy";
+            var editor=composers[0].GetCurrentPattern(10002) as IUIAutomationValuePattern;
+            var invoke=send[0].GetCurrentPattern(10000) as IUIAutomationInvokePattern;
+            if(editor==null || invoke==null)return "unavailable";
+            string message="可页有新留言（"+args[2]+"）。请按本会话的绑定取件、确认并提交修改，完成后结束本轮。";
+            bool resume=Clean(editor.CurrentValue)==message;
+            if(editor.CurrentIsReadOnly!=0 || (!resume && (!Empty(editor.CurrentValue) || send[0].CurrentIsEnabled!=0)))return "busy";
+            var previous=GetForegroundWindow();
+            if(previous!=proc.MainWindowHandle) {
+                uint foregroundPid;GetWindowThreadProcessId(previous,out foregroundPid);
+                using(var other=Process.GetProcessById((int)foregroundPid))
+                    if(other.ProcessName!="Keye" && other.ProcessName!="ClasspageStudio")return "busy";
+            }
+            try {
+                if(!resume && !EnterText(proc.MainWindowHandle,composers[0],message))
+                    return Empty(editor.CurrentValue)?"busy":"uncertain";
+                for(int i=0;i<40 && (Clean(editor.CurrentValue)!=message || send[0].CurrentIsEnabled==0);i++)Thread.Sleep(50);
+                if(!HasProof(root,args[1]) || send[0].CurrentIsEnabled==0 || Clean(editor.CurrentValue)!=message)return "uncertain";
+                invoke.Invoke();
+                return "sent";
+            } finally {
+                if(previous!=proc.MainWindowHandle && GetForegroundWindow()==proc.MainWindowHandle)SetForegroundWindow(previous);
+            }
+        }
+        return "unavailable";
+    }
+    [MTAThread] static int Main(string[] args)
+    {
+        try {
+            if(Console.IsInputRedirected && Console.ReadLine()!="ready")return 1;
+            Console.WriteLine(Deliver(args));
+        }
+        catch(Exception) {Console.WriteLine("uncertain");}
+        return 0;
+    }
+}

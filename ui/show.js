@@ -9,7 +9,7 @@
   document.title = deck.title + " · 可页放映";
   const dispose = Classpage.play(deck, key => "/asset/" + key,
     document.getElementById("stage"), document.getElementById("controls"), {
-      page: Math.max(0, deck.order.indexOf(query.get("slide"))),
+      deckId:id, page: Math.max(0, deck.order.indexOf(query.get("slide"))),
       close: () => host.postMessage("exit"),
       inkQuestion: query.has("editor") ? "将笔迹更改保存到幻灯片库吗？" : "将笔迹更改保存到当前幻灯片文件吗？",
       saveInk: async (edits,request) => {

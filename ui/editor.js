@@ -261,6 +261,7 @@ async function openDeck(id) {
   if (ticket !== openingTicket) return;
   ++refreshTicket;
   docId = id;
+  $("authoringScope").value = "page";
   startHistory(state);
   S = state;
   pageId = S.deck.order[0];
@@ -591,7 +592,7 @@ function paint() {
   if (cached && cached.stamp === stamp) {
     Classpage.styleCanvas(canvas, S.deck, slide(), source);
     canvas.replaceChildren(cached.fragment);
-  } else Classpage.mount(canvas, S.deck, slide(), source, false, false, true);
+  } else Classpage.mount(canvas, S.deck, slide(), source, false, false, true, {deck:docId,page:pageId});
   mountedDoc = docId;
   canvasStamp = stamp;
   mountedPage = pageId;
@@ -1398,23 +1399,20 @@ function renderDock(keepNotes = false) {
     }
     return;
   }
-  const key = docId + "/" + pageId;
+  const scope = $("authoringScope").value;
+  const key = scope === "page" ? docId + "/" + pageId : JSON.stringify([docId, scope, scope === "deck" ? "" : pageId]);
   if (key !== currentDraft) {
     currentDraft = key;
     $("message").value = restoreDraft(key) || "";
   }
-  $("sendFeedback").disabled = feedbackSending || attachingFiles.has(currentDraft) || !SessionDock.ready || SessionDock.pending || !$("message").value.trim();
-  $("pairSession").textContent = SessionDock.describe();
-  $("pairSession").title = SessionDock.describe();
-  $("connectAgent").hidden = SessionDock.bound || SessionDock.pending;
-  $("connectAgent").textContent =
-    workerModel && workerDeck === docId
-      ? "已连接 · " + workerModel
-      : "连接 Agent 模型";
+  $("sendFeedback").disabled = feedbackSending || attachingFiles.has(currentDraft) || !SessionDock.ready || (SessionDock.pending && !(workerModel && workerDeck===docId)) || !$("message").value.trim();
+  $("connectAgent").title = SessionDock.bound ? SessionDock.describe() : workerModel && workerDeck===docId ? "API · "+workerModel : "连接模型";
   const where =
     selected.map((k) => obj(k).name).join("、") ||
     (region ? "圈选区域" : "整页");
-  $("feedbackContext").textContent =
+  $("message").placeholder = scope === "deck" ? "描述受众、目标和演示时长" :
+    scope === "scene" ? "描述要演示的过程或互动方式" : "输入修改要求，或将文件拖到这里";
+  $("feedbackContext").textContent = scope === "deck" ? "整份文稿 · " + S.deck.order.length + " 页" :
     "第 " +
     (S.deck.order.indexOf(pageId) + 1) +
     " 页 · " +
@@ -1457,7 +1455,7 @@ function renderDock(keepNotes = false) {
                nodes("p", f.message));
     if(f.reply)row.append(nodes("small",f.reply));
     if(f.state==="queued" && ["busy","sent","uncertain","unavailable","dispatching"].includes(f.wake))
-      row.append(nodes("small",({busy:"聊天忙碌，稍后提醒",sent:"已发唤醒提醒，尚未领取",uncertain:"提醒结果未确认，等待会话领取",unavailable:"共享服务不可达，留言仍在队列",dispatching:"提醒已提交或正在确认"})[f.wake]));
+      row.append(nodes("small",({busy:"聊天忙碌，稍后提醒",sent:"已发唤醒提醒，尚未领取",uncertain:"提醒结果未确认，等待会话领取",unavailable:"目标会话当前不可达，留言已保留",dispatching:"提醒已提交或正在确认"})[f.wake]));
     return row;
   });
   entries.unshift(...linked);
@@ -1472,9 +1470,10 @@ function showDock(view, focus = false) {
   renderDock();
   if (focus) $("message").focus();
 }
+$("authoringScope").onchange = () => showDock("chat", true);
 $("message").oninput = (e) => {
   messageDraft.set(currentDraft, e.target.value);
-  $("sendFeedback").disabled = feedbackSending || attachingFiles.has(currentDraft) || !SessionDock.ready || SessionDock.pending || !e.target.value.trim();
+  $("sendFeedback").disabled = feedbackSending || attachingFiles.has(currentDraft) || !SessionDock.ready || (SessionDock.pending && !(workerModel && workerDeck===docId)) || !e.target.value.trim();
 };
 async function sendFeedback() {
   const key = currentDraft,
@@ -1483,7 +1482,10 @@ async function sendFeedback() {
   feedbackSending = true;
   $("sendFeedback").disabled = true;
   try {
-    const context = { slide: pageId, selection: [...selected], region, step };
+    const scope = $("authoringScope").value;
+    const context = { slide: pageId, selection: scope === "deck" ? [] : [...selected],
+      region: scope === "deck" ? null : region, step };
+    if (scope !== "page") context.scope = scope;
     if (await SessionDock.send(context, message.trim(), S.revision)) {
       if (restoreDraft(key) === message) {
         messageDraft.set(key, "");
@@ -1550,9 +1552,7 @@ grip.onkeydown = (e) => {
       dock.getBoundingClientRect().height + (e.key === "ArrowUp" ? 24 : -24),
     );
 };
-$("pairSession").onclick = () => SessionDock.dialog().catch(e=>toast(e.message));
-$("connectAgent").onclick = () =>
-  configureAgent().catch((e) => toast(e.message));
+$("connectAgent").onclick = () => SessionDock.dialog().catch(e=>toast(e.message));
 function findText() {
   const body = openDialog("查找幻灯片内容"),
     input = nodes("input"),
@@ -1594,18 +1594,12 @@ function findText() {
   input.focus();
 }
 $("search").onclick = findText;
-async function configureAgent() {
-  const info = await api("/api/agent"),
-    body = openDialog("连接 Agent 模型");
-  const config = { endpoint: "http://127.0.0.1:11434/v1", model: "", key: "" };
-  body.append(button("绑定已有会话", () => SessionDock.dialog(), "outline"));
-  body.append(
-    nodes(
-      "p",
-      "已在 Codex、WorkBuddy 或 DSH 打开聊天时，可绑定已有会话。要直接调用模型，请填写下面的接口。",
-      "minor",
-    ),
-  );
+async function configureAgent(body) {
+  const info=await api("/api/agent");
+  if(!body.isConnected || !body.parentElement.querySelector('[data-tab="api"][aria-pressed="true"]'))return;
+  body.replaceChildren();
+  const config = {endpoint:"http://127.0.0.1:11434/v1",model:"",key:""};
+  if(info.model)body.append(nodes("p","当前 API 模型 · "+info.model));
   const controls = {};
   for (const [key, label] of Object.entries({
     endpoint: "兼容接口地址",
@@ -1832,7 +1826,12 @@ function renderTimeline(body) {
   add.title = selected.length
     ? "为选中对象添加效果"
     : "请先在画布或图层中选择对象";
-  actions.append(add);
+  const custom = button("AI 自定义", () => {
+    $("authoringScope").value = "scene";
+    showDock("chat", true);
+  }, "outline");
+  custom.title = "为选中对象、框选范围或当前页设计演示与互动";
+  actions.append(add, custom);
   const copy = button("复制动画", () => {
     copiedSteps = structuredClone(
       loc.steps.filter((s) => s.target === selected[0]),
@@ -1885,7 +1884,7 @@ function renderTimeline(body) {
     row.dataset.index = i;
     const target = obj(s.target),
       name = target.name,
-      label = MotionGallery.label(s.effect);
+      label = s.effect === "component" && s.action ? s.action : MotionGallery.label(s.effect);
     const excerpt = (target.text || "").replace(/\s+/g, " ").trim();
     const caption =
       excerpt && !excerpt.startsWith(name)
@@ -2425,6 +2424,7 @@ function closeShow() {
   if (stopPlay) stopPlay();
   stopPlay = null;
   $("presentation").hidden = true;
+  StudioWebStorage.check();
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
 }
 async function finishEdits() {
@@ -2574,7 +2574,7 @@ $("settings").onclick = () => {
     label.append(box, document.createTextNode(name));
     body.append(label);
   }
-  body.append(button("连接 Agent 模型", configureAgent, "outline"));
+  body.append(button("连接模型", () => SessionDock.dialog(), "outline"));
 };
 const desktop =
   new URLSearchParams(location.search).has("desktop") && window.chrome?.webview;
@@ -2660,6 +2660,7 @@ async function present(fromStart = false) {
   wrap.hidden = false;
   const base = S.revision;
   stopPlay = Classpage.play(S.deck, source, $("stage"), $("controls"), {
+    deckId:docId,
     page: S.deck.order.indexOf(id),
     saveInk: async (edits,request) => {
       await api("/api/presentation-ink/" + docId, {base, edits, request});

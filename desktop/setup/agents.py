@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import uuid
 
 # The embedded interpreter uses an isolated ._pth file.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -292,15 +293,64 @@ def configure(host, remove, refresh=False):
         receipt.unlink(missing_ok=True)
 
 
+def dsh_delivery(database, remove=False):
+    """Add only the verified-session delivery plugin to the user's desktop overlay."""
+    module = APP / "app/dsh_wake.cjs"
+    if not remove and not module.is_file():
+        raise ValueError("可页安装缺少 DSH 投递插件")
+    path = Path(os.environ.get("DSH_HOME") or Path.home()/".dsh")/"profiles/desktop/cordis.patch.yml"
+    raw = path.read_bytes() if path.exists() else None
+    text = (raw or b"").decode("utf-8-sig")
+    rows = yaml.safe_load(text) or []
+    if not isinstance(rows, list):
+        raise ValueError("DSH desktop profile 不是补丁列表")
+    for index,row in enumerate(rows):
+        additions = row.get("insert") if isinstance(row,dict) else None
+        for item in additions if isinstance(additions,list) else []:
+            if not isinstance(item,dict) or item.get("id")!="keye-session-delivery":
+                continue
+            config=item.get("config",{})
+            if remove and item.get("name")!=str(module): return
+            if (item.get("name")!=str(module) or (not remove and config.get("database")!=str(database))
+                    or not re.fullmatch(r"[0-9a-f]{32}",config.get("route",""))):
+                raise ValueError("已有 DSH 投递插件使用其他路径或资料库")
+            if not remove:return
+            # Remove our own standalone patch without reserializing the rest of the user's YAML.
+            if set(row)!={"insert"} or len(additions)!=1:return
+            lines=text.splitlines(keepends=True)
+            node=yaml.compose(text).value[index]
+            start=node.start_mark.line
+            if not lines[start].lstrip().startswith("- insert:"):return
+            new="".join(lines[:start]+lines[start+1:])
+            if (yaml.safe_load(new) or [])!=rows[:index]+rows[index+1:]:return
+            atomic(path,new.encode("utf-8-sig" if raw.startswith(codecs.BOM_UTF8) else "utf8"),raw)
+            return
+    if remove:return
+    item=dict(id="keye-session-delivery", name=str(module), config=dict(database=str(database),route=uuid.uuid4().hex))
+    addition="- insert: "+json.dumps([item],ensure_ascii=False)+"\n"
+    root=yaml.compose(text)
+    if root is not None and root.flow_style and not rows:
+        new=text[:root.start_mark.index]+addition+text[root.end_mark.index:]
+    else:
+        new=text.rstrip()+"\n"+addition
+    if yaml.safe_load(new)!=rows+[{"insert":[item]}]:
+        raise ValueError("DSH 投递配置无法无损合并")
+    if raw and b"\r\n" in raw:new=new.replace("\r\n","\n").replace("\n","\r\n")
+    atomic(path,new.encode("utf-8-sig" if raw and raw.startswith(codecs.BOM_UTF8) else "utf8"),raw)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("operation", choices=["install", "remove", "refresh"])
+    parser.add_argument("operation", choices=["install", "remove", "refresh","connect"])
     parser.add_argument("hosts", nargs="+", choices=["codex","dsh","workbuddy"])
     args = parser.parse_args()
     failures = []
     for host in args.hosts:
         try:
             configure(host, args.operation == "remove", args.operation == "refresh")
+            if args.operation in ("connect","remove") and host=="dsh":
+                home=Path(os.environ.get("CLASSPAGE_STUDIO_HOME") or Path(os.environ["LOCALAPPDATA"])/"ClasspageStudio")
+                dsh_delivery((home/"studio.sqlite").resolve(),remove=args.operation=="remove")
         except (OSError, ValueError, yaml.YAMLError, TypeError, AttributeError) as exc:
             failures.append(host + ": " + (str(exc) if type(exc) is ValueError else type(exc).__name__))
     if failures:

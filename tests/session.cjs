@@ -27,11 +27,11 @@ function transport(){
   const ctx=await browser.newContext({viewport:{width:1400,height:920},permissions:["clipboard-read","clipboard-write"]});
   const ui=await ctx.newPage(),other=await ctx.newPage();for(const p of [ui,other])p.on("pageerror",e=>errors.push(e.message));
   const url=new URL(uri);url.searchParams.set("deck",id);
-  for(const p of [ui,other]){await p.goto(url.href);await p.getByRole("button",{name:"绑定已有会话",exact:true}).waitFor()}
+  for(const p of [ui,other]){await p.goto(url.href);await p.getByRole("button",{name:"连接模型",exact:true}).waitFor()}
   async function pair(p,client,host,label){ await p.bringToFront();
-   await p.locator("#pairSession").click();await p.getByRole("button",{name:"生成配对提示词",exact:true}).click();const prompt=p.getByLabel("配对提示词",{exact:true});const value=await prompt.inputValue();
-   await p.getByRole("button",{name:"复制配对提示词",exact:true}).click();
-   await p.getByText("已复制配对提示词",{exact:true}).waitFor(); assert.ok((await p.evaluate(()=>navigator.clipboard.readText())).replaceAll("\r\n","\n")===value,"clipboard matches the prompt");
+   await p.locator("#connectAgent").click();await p.getByRole("button",{name:"生成连接指令",exact:true}).click();const prompt=p.getByLabel("连接指令",{exact:true});const value=await prompt.inputValue();
+   await p.getByRole("button",{name:"复制连接指令",exact:true}).click();
+   await p.getByText("已复制连接指令",{exact:true}).waitFor(); assert.ok((await p.evaluate(()=>navigator.clipboard.readText())).replaceAll("\r\n","\n")===value,"clipboard matches the prompt");
    const code=value.match(/CP-[A-F0-9-]{14}/)[0];
    const result=await client.tool("session_pair",{code,host,label});
    await p.getByRole("button",{name:"断开绑定",exact:true}).waitFor();
@@ -73,11 +73,11 @@ function transport(){
   assert.equal(reg.context.slide,slide);assert.equal(reg.context.pageNumber,1);assert.equal(reg.revision,before);assert.equal(reg.objects[0].text,"指向中心");
   await a.tool("session_reply",{credential:ca.credential,feedback_id:reg.feedbackId,reply:"已定位框选区域。"});
   const delayed=b.tool("session_receive",{credential:cb.credential,timeout:40});b.cancel(b.seq());assert.deepEqual(await delayed,{status:"cancelled"});
-  await ui.locator("#pairSession").click();
-  await ui.getByText("会话已停止等待？",{exact:true}).click();
+  await ui.locator("#connectAgent").click();
+  await ui.getByText("在这条会话中取件",{exact:true}).click();
   assert.ok((await ui.getByLabel("接续提示词",{exact:true}).inputValue()).includes("studio_session_receive"));
   ui.once("dialog",d=>d.accept());
-  await ui.getByRole("button",{name:"断开绑定",exact:true}).click();await ui.getByRole("button",{name:"生成配对提示词"}).waitFor();
+  await ui.getByRole("button",{name:"断开绑定",exact:true}).click();await ui.getByRole("button",{name:"生成连接指令"}).waitFor();
   await a.tool("session_receive",{credential:ca.credential,timeout:0},true);
   assert.deepEqual(errors,[]);fs.writeFileSync(path.join(outDir,"protocol.json"),JSON.stringify({two_real_stdio_clients:true,same_deck_two_windows:true,copy_pair:true,waiting_does_not_block_ping:true,one_time:true,no_cross_delivery:true,selection:received.context.selection,region:reg.context.region,flipped_and_edited_before_receive:true,original_text_preserved:true,acknowledged:true,atomic_edit_and_reply:true,idempotent:true,pending_wait_cancelled:true,revoked:true,errors},null,2));
   console.log("Passed real stdio pairing, two simultaneous rooms, click/rectangle, acknowledgement, reply and revocation.");

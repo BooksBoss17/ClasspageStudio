@@ -719,6 +719,8 @@ button:focus-visible {
 #conversation[hidden], #notesPane[hidden] { display: none; }
 .composer { display: grid; grid-template-rows: auto minmax(27px,1fr) auto; gap: 5px; padding: 7px 14px; min-height: 0; min-width: 0; }
 #feedbackContext { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; line-height: 1.25; }
+.feedback-scope { display: flex; align-items: center; gap: 8px; min-width: 0; }
+#authoringScope { width: auto; max-width: 50%; padding: 2px 5px; font: inherit; font-size: 12px; color: var(--teal); }
 #message { resize: none; height: 100%; padding: 5px 8px; min-height: 0; }
 .composer-actions { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
 .connection { color: #416658; font-size: 12px; padding: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -934,3 +936,9 @@ dialog.motion-gallery {
 #historySteps button span { overflow-wrap: anywhere; }
 #historySteps button:is(:hover,:focus-visible) { background: #eff5f1; }
 #historySteps button[aria-current="step"] { background: #deece2; color: #154e3a; }
+
+.connection-tabs { --segment:0; display:grid; grid-template-columns:1fr 1fr; position:relative; isolation:isolate; background:white; padding:3px; border:1px solid #d0d9d1; border-radius:7px; margin-bottom:16px }
+.connection-tabs::before { content:""; position:absolute; inset:3px auto 3px 3px; width:calc((100% - 6px)/2); background:#deece2; border-radius:4px; z-index:-1; transform:translateX(calc(var(--segment)*100%)); transition:transform .18s ease }
+.connection-tabs button { background:transparent; border:0; margin:0; color:#51685c; min-height:32px }
+.connection-tabs button[aria-pressed="true"] { color:#154e3a; font-weight:650 }
+@media (prefers-reduced-motion:reduce) { .connection-tabs::before { transition:none } }

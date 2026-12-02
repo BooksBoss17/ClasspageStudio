@@ -72,13 +72,14 @@ const call = async (url, body) => {
     await p.goto(u.href);
     await p.waitForSelector("#canvas .layer");
     await p.locator("#agentTab").click();
-    await p.getByRole("button", { name: "连接 Agent 模型" }).click();
+    await p.getByRole("button", { name: "连接模型",exact:true }).click();
+    await p.getByRole("button", { name: "连接 API",exact:true }).click();
     const ins = p.locator("#dialogbody input");
     await ins.nth(0).fill("http://127.0.0.1:" + mock.address().port + "/v1");
     await ins.nth(1).fill("local-contract-test");
     await p.getByRole("button", { name: "启用模型" }).click();
     await p
-      .getByRole("button", { name: "已连接 · local-contract-test" })
+      .locator('#connectAgent[title="API · local-contract-test"]')
       .waitFor();
     await p.locator("#message").fill("把当前页名改为模型协作已核验");
     await p.getByRole("button", { name: "发送反馈" }).click();

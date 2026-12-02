@@ -42,6 +42,10 @@ steps 数组元素包含 target、effect、trigger、duration 和 delay。click 
 
 ## 动画与互动组件
 
+Agent 创作的公式以 Office Math XML 为源。原生对象使用 `type: "formula"` 与 `omml` 字段；分式使用 `m:f`、`m:num`、`m:den`，根元素声明 `xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"`。可从 `studio_catalog(section="authoring")` 返回的 `formulaExample` 复制完整对象。组件中用 `<script type="application/omml+xml">…</script>` 内嵌同样的 XML；代码也可调用 `container.replaceChildren(window.studioFormula(xml))`。网页显示层从 OMML 生成 MathML，以浏览器原生数学排版显示分子、分母。
+
+创作指引适用于客户端发起的任务，沿用现行 HTMLPPT 文件格式。新建文稿返回 `authoring.canvas`、创作指引及结构示例。`studio_inspect` 返回实际画布尺寸。编辑器留言的 `context.scope` 缺省为 `page`，`scene` 使用同样的页面边界，`deck` 允许按文稿内路径安排多页。绑定会话通过 `studio_session_receive` 读取冻结的范围、画布和选区，再通过原留言回执提交修改。
+
 用 `studio_catalog` 查询新课件可选的教学效果 ID，编辑器与 Agent 共用这份清单。导入的既有效果 ID、轨迹、触发与计时继续按原记录回放。单文件 HTML 的播放目录仅随文稿收录实际使用的效果与切换。参数 `section` 支持 `effects`、`transitions`、`templates`。查询模板时增加 `name` 可取得源码、默认参数、封面资源 ID 和动作名称。在当前工作区创建对象时，补齐位置、宽高及通用样式字段，并将对象 ID 加入页面的 `order`。参数或源码修改沿用 `studio_edit` 的版本与字段冲突检查。
 
 互动对象的 `type` 为 `component`，`html` 为自包含 HTML 字符串。可使用 SVG、Canvas、WebGL 和内嵌 JavaScript。`parameters` 保存数字、布尔值或文本，`actions` 保存组件实现的动作名。编辑态可选用 `poster` 指向本工作区已有图片素材。放映实例使用独立来源的沙箱 iframe，初始参数位于 `window.studioParams`。组件通过监听 `message` 处理 `event.source === parent`、`event.data.type === "studio-action"` 的消息，动作名在 `event.data.action`。同页前进保留实例，回退重建实例并重放此前的控制动作，离页释放实例。播放和快照时会运行组件代码，适合老师及协作 Agent 自建的自包含小程序。
