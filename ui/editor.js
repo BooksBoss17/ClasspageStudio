@@ -16,6 +16,7 @@ let docId = "",
   dockView = "chat",
   dockOpen = true,
   tool = "select",
+  lastSelectionTool = "select",
   reference = false;
 const messageDraft = new Map();
 const attachingFiles = new Set();
@@ -385,6 +386,8 @@ document.addEventListener("keydown", (e) => {
       stopPointer();
       region = null;
       paint();
+    } else if (region) {
+      choose([]);
     } else if ($("workspace").classList.contains("inspector-open")) {
       $("inspectorClose").click();
     } else focusCanvas(false);
@@ -603,7 +606,8 @@ function paint() {
     img.src = source(slide().reference);
     $("canvas").append(img);
   }
-  if (region) marquee(region);
+  if (drag?.kind === "region") drag.marquee = marquee(drag.bounds);
+  else if (region) marquee(region);
   const size = S.deck.width + "/" + S.deck.height;
   canvasSize = size;
   resize();
@@ -642,14 +646,21 @@ function choose(ids) {
   renderDock(true);
 }
 function setTool(t) {
+  if (drag) stopPointer();
+  if (t !== "area") lastSelectionTool = t;
+  if (t === "area") $("authoringScope").value = "page";
   tool = t;
   $("selectTool").setAttribute("aria-pressed", String(t === "select"));
   $("regionTool").setAttribute("aria-pressed", String(t === "region"));
   $("selectTool").classList.toggle("chosen", t === "select");
   $("regionTool").classList.toggle("chosen", t === "region");
+  $("areaTool").setAttribute("aria-pressed", String(t === "area"));
+  $("areaTool").classList.toggle("chosen", t === "area");
+  if (S && (t === "area" || region)) choose([]);
 }
 $("selectTool").onclick = () => setTool("select");
 $("regionTool").onclick = () => setTool("region");
+$("areaTool").onclick = () => setTool(tool === "area" ? lastSelectionTool : "area");
 $("holder").oncontextmenu = event => {
   if (tool === "region" && !event.target.closest("input,textarea")) event.preventDefault();
 };
@@ -682,9 +693,10 @@ $("holder").onpointerdown = (e) => {
     });
   }
   const id = box?.dataset.object;
-  if (right || ((!id || reference) && (tool === "select" || e.pointerType === "touch"))) {
-    region = [at[0], at[1], 0, 0];
-    drag = { kind: "region", at, base: S.revision };
+  if (tool === "area" || right || ((!id || reference) && (tool === "select" || e.pointerType === "touch"))) {
+    region = null;
+    if (tool === "area") selected = [];
+    drag = { kind: "region", at, bounds: [at[0], at[1], 0, 0], base: S.revision };
     paint();
   } else if (reference) return;
   else if (id) {
@@ -720,9 +732,7 @@ $("holder").onpointerdown = (e) => {
   drag.rect = $("canvas").getBoundingClientRect();
   drag.scale = scale;
   drag.pointer = e.pointerId;
-  if (drag.kind === "region")
-    drag.marquee = $("canvas").querySelector(".marquee");
-  else {
+  if (drag.kind !== "region") {
     drag.nodes = Array.from(
       $("canvas").querySelectorAll(".layer.selected"),
       (n) => [n.dataset.object, n],
@@ -808,12 +818,12 @@ function flushPointer() {
     const clip = (v, limit) => Math.round(Math.max(0,Math.min(v,limit)));
     const height = d.rect.height/d.scale;
     const left = clip(Math.min(a,x),S.deck.width), top = clip(Math.min(b,y),height);
-    region = [left, top, clip(Math.max(a,x),S.deck.width)-left, clip(Math.max(b,y),height)-top];
+    d.bounds = [left, top, clip(Math.max(a,x),S.deck.width)-left, clip(Math.max(b,y),height)-top];
     Object.assign(d.marquee.style, {
-      left: region[0] + "px",
-      top: region[1] + "px",
-      width: region[2] + "px",
-      height: region[3] + "px",
+      left: left + "px",
+      top: top + "px",
+      width: d.bounds[2] + "px",
+      height: d.bounds[3] + "px",
     });
     return;
   }
@@ -843,6 +853,7 @@ function stopPointer() {
   cancelAnimationFrame(frame);
   frame = 0;
   latestPoint = null;
+  drag?.marquee?.remove();
   if (drag?.lines) Object.values(drag.lines).forEach((n) => n.remove());
   drag = null;
 }
@@ -854,13 +865,19 @@ $("canvas").onpointerup = (e) => {
   const d = drag;
   stopPointer();
   if (d.kind === "region") {
-    if (Math.max(region[2], region[3]) * d.scale < 4) { choose([]); return; }
-    selected = slide().order.filter((k) => {
+    const [x, y, width, height] = d.bounds;
+    if (Math.max(width, height) * d.scale < 4) { choose([]); return; }
+    if (tool === "area") {
+      if (!width || !height) { choose([]); return; }
+      region = d.bounds;
+      render();
+      return;
+    }
+    choose(slide().order.filter((k) => {
       const bounds = edges(obj(k));
-      return bounds.x[0] < region[0]+region[2] && bounds.x[2] > region[0] &&
-        bounds.y[0] < region[1]+region[3] && bounds.y[2] > region[1];
-    });
-    render();
+      return bounds.x[0] < x + width && bounds.x[2] > x &&
+        bounds.y[0] < y + height && bounds.y[2] > y;
+    }));
     return;
   }
   if (d.delta.every((v) => !v)) return;
@@ -917,6 +934,7 @@ function startFormulaEntry(id) {
   input.focus();
 }
 $("canvas").ondblclick = event => {
+  if (tool === "area") return;
   if (event.target.closest("input,textarea")) return;
   const id = document.elementFromPoint(event.clientX,event.clientY)?.closest("#canvas [data-object]")?.dataset.object;
   if (id && obj(id)?.type === "formula") startFormulaEntry(id);
@@ -1470,7 +1488,10 @@ function showDock(view, focus = false) {
   renderDock();
   if (focus) $("message").focus();
 }
-$("authoringScope").onchange = () => showDock("chat", true);
+$("authoringScope").onchange = () => {
+  if (tool === "area" && $("authoringScope").value !== "page") setTool(lastSelectionTool);
+  showDock("chat", true);
+};
 $("message").oninput = (e) => {
   messageDraft.set(currentDraft, e.target.value);
   $("sendFeedback").disabled = feedbackSending || attachingFiles.has(currentDraft) || !SessionDock.ready || (SessionDock.pending && !(workerModel && workerDeck===docId)) || !e.target.value.trim();
@@ -1483,6 +1504,7 @@ async function sendFeedback() {
   $("sendFeedback").disabled = true;
   try {
     const scope = $("authoringScope").value;
+    if (tool === "area" && !region) return toast("请先在画布上划出区域");
     const context = { slide: pageId, selection: scope === "deck" ? [] : [...selected],
       region: scope === "deck" ? null : region, step };
     if (scope !== "page") context.scope = scope;
@@ -2669,6 +2691,7 @@ async function present(fromStart = false) {
     close: closeShow,
   });
 }
+$("presentFromStart").onclick = () => present(true);
 $("present").onclick = () => present();
 document.addEventListener("keydown", (e) => {
   if (!S || stopPlay || document.querySelector("dialog[open]") || e.isComposing) return;

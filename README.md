@@ -20,7 +20,7 @@ Windows x64 安装包和 SHA-256 校验文件见 [GitHub Releases](https://githu
 
 安装 Windows 版后，也可以在资源管理器中右键点击 `.html` 文件，选择“打开方式 → 可页”。
 
-Windows x64 安装版会先检测 .NET Framework 4.8 与 WebView2 Runtime，缺少时使用微软联网安装组件补装。应用安装在当前用户的 `%LOCALAPPDATA%\Programs\Keye`，升级沿用原安装目录，数据默认存入 `%LOCALAPPDATA%\ClasspageStudio`。安装时可勾选本机已检测到的 Codex、DeepSeek Harness 桌面版和 WorkBuddy。首次使用 Agent 时刷新工具清单，WorkBuddy 在“自定义连接器”中信任 classpage，然后把操作台生成的配对提示词粘贴到目标聊天。后装 Agent 时可再次运行安装程序勾选接入。
+Windows x64 安装版会先检测 .NET Framework 4.8 与 WebView2 Runtime，缺少时使用微软联网安装组件补装。新安装的程序位于桌面的可页目录，升级沿用原安装目录，数据默认存入 `%LOCALAPPDATA%\ClasspageStudio`。安装时可勾选本机已检测到的 Codex、DeepSeek Harness 桌面版和 WorkBuddy。首次使用 Agent 时刷新工具清单，WorkBuddy 在“自定义连接器”中信任 classpage，然后把操作台生成的配对提示词粘贴到目标聊天。后装 Agent 时可再次运行安装程序勾选接入。
 
 Windows x64 桌面便携包通过 `Keye.exe` 进入主页、编辑课件和全屏放映。桌面版使用系统 WebView2，并随包附带私有 Python。[桌面版使用与构建](desktop/README.md)
 
@@ -95,3 +95,5 @@ Windows 上安装 Python 3.11 或更新版本，双击 `Keye.cmd`。不指定文
 `python -m unittest discover -s tests -v` 运行标准库测试。浏览器验收程序见 `tests/browser.cjs`，使用 Playwright 与独立工作区，测试指针操作、冲突、MCP 修改、播放步骤和导出回读。真实私有原件及其派生文件保存在开发区运行目录。
 
 折射示例按斯涅尔定律绘制。地球示例使用球面投影、观察角和简化昼夜光照，陆地轮廓取自公有领域 Natural Earth 1:110m 数据。[Natural Earth 使用条款](https://www.naturalearthdata.com/about/terms-of-use/)
+
+可页 1.6.2 增加从头放映按钮。普通左右键框选在松手后选中元素，划区识别保留区域并按坐标向 Agent 反馈。左、右键框选共用图标。Windows 全新安装默认位于桌面可页目录，既有安装升级沿用登记目录。

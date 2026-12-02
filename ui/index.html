@@ -38,6 +38,9 @@
         <symbol id="i-play" viewBox="0 0 24 24">
           <path d="m7 4 13 8-13 8z" />
         </symbol>
+        <symbol id="i-play-start" viewBox="0 0 24 24">
+          <path d="M4 4v16 M9 4l12 8-12 8z" />
+        </symbol>
         <symbol id="i-panel" viewBox="0 0 24 24">
           <path d="M3 4h18v16H3z M15 4v16" />
         </symbol>
@@ -145,6 +148,15 @@
             <use href="#i-export"></use></svg
           ><span>导出</span></button
         ><button
+          id="presentFromStart"
+          class="quick"
+          aria-label="从头放映"
+          title="从第一页放映（F5）"
+        >
+          <svg class="ui-icon" aria-hidden="true">
+            <use href="#i-play-start"></use></svg
+          ><span>从头放映</span></button
+        ><button
           id="present"
           class="quick primary"
           aria-label="放映"
@@ -177,13 +189,17 @@
       <section class="desk">
         <div class="tools" aria-label="画布工具">
           <div class="selection-switch" role="group" aria-label="框选方式">
+            <svg aria-hidden="true"><use href="#i-box-select"/></svg>
             <button id="selectTool" aria-pressed="true" aria-label="左键框选" title="在空白处按住左键拖动框选；拖动对象可移动它">
-              <svg aria-hidden="true"><use href="#i-box-select"/></svg><span>左键<span>框选</span></span>
+              <span>左键<span>框选</span></span>
             </button>
             <button id="regionTool" aria-pressed="false" aria-label="右键框选" title="从画布任意位置按住右键拖动框选">
-              <svg aria-hidden="true"><use href="#i-box-select"/></svg><span>右键<span>框选</span></span>
+              <span>右键<span>框选</span></span>
             </button>
           </div>
+          <button id="areaTool" type="button" aria-pressed="false" aria-label="划区识别" title="按住左键划出区域，供 Agent 定位修改">
+            <span>划区识别</span>
+          </button>
           <i></i>
           <button id="textTool" aria-label="文本" title="插入文本框">
             <svg

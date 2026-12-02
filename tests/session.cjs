@@ -58,10 +58,32 @@ function transport(){
   await ui.waitForFunction(()=>slide().elements.arrow.text==="指向中心");
   await ui.screenshot({path:path.join(outDir,"paired-editor.png")});
   assert.equal(await other.getByText(received.message,{exact:true}).count(),0);
-  await ui.locator("#regionTool").click();
   const box=await ui.locator("#canvas").boundingBox();
   const px=box.width/960,py=box.height/540;
-  await ui.mouse.move(box.x+70*px,box.y+50*py);await ui.mouse.down({button:"right"});await ui.mouse.move(box.x+370*px,box.y+180*py,{steps:8});await ui.mouse.up({button:"right"});
+  async function draw(button) {
+    await ui.mouse.move(box.x+70*px,box.y+50*py);
+    await ui.mouse.down({button});
+    await ui.mouse.move(box.x+370*px,box.y+180*py,{steps:8});
+    await ui.locator("#canvas .marquee").waitFor();
+    await ui.mouse.up({button});
+  }
+  for (const [control,mouse] of [["selectTool","left"],["regionTool","right"]]) {
+    await ui.locator("#"+control).click();
+    await draw(mouse);
+    await ui.locator("#canvas .marquee").waitFor({state:"detached"});
+    assert.deepEqual(await ui.locator("#canvas .layer.selected").evaluateAll(nodes=>nodes.map(n=>n.dataset.object)),["arrow"]);
+    await ui.locator("#message").fill(control);
+    await ui.locator("#sendFeedback").click();
+    const msg=await a.tool("session_receive",{credential:ca.credential,timeout:4});
+    assert.equal(msg.context.region,null);
+    assert.deepEqual(msg.context.selection,["arrow"]);
+    assert.deepEqual(msg.objects.map(o=>o.id),["arrow"]);
+    await a.tool("session_reply",{credential:ca.credential,feedback_id:msg.feedbackId,reply:"已核对元素"});
+  }
+  await ui.locator("#areaTool").click();
+  await draw("left");
+  assert.equal(await ui.locator("#canvas .marquee").count(),1);
+  assert.equal(await ui.locator("#canvas .layer.selected").count(),0);
   await ui.locator("#message").fill("框选位置测试");await ui.locator("#sendFeedback").click();
   await ui.getByText("框选位置测试",{exact:true}).waitFor();
   await ui.locator("#thumbs .thumb").nth(1).click();
@@ -69,8 +91,8 @@ function transport(){
   const before=(await api("/api/state/"+id)).revision;
   await api("/api/edit/"+id,{op:"edit",base:before,request:crypto.randomUUID(),edits:[{path:["slides",slide,"elements","arrow","text"],value:"发送后的新文字"}]});
   const reg=await a.tool("session_receive",{credential:ca.credential,timeout:4});
-  assert.deepEqual(reg.context.selection,["arrow"]);assert.ok(reg.context.region[2]>270 && reg.context.region[3]>100);
-  assert.equal(reg.context.slide,slide);assert.equal(reg.context.pageNumber,1);assert.equal(reg.revision,before);assert.equal(reg.objects[0].text,"指向中心");
+  assert.deepEqual(reg.context.selection,[]);assert.ok(reg.context.region[2]>270 && reg.context.region[3]>100);
+  assert.equal(reg.context.slide,slide);assert.equal(reg.context.pageNumber,1);assert.equal(reg.revision,before);assert.deepEqual(reg.objects,[]);assert.equal(reg.objectCount,0);
   await a.tool("session_reply",{credential:ca.credential,feedback_id:reg.feedbackId,reply:"已定位框选区域。"});
   const delayed=b.tool("session_receive",{credential:cb.credential,timeout:40});b.cancel(b.seq());assert.deepEqual(await delayed,{status:"cancelled"});
   await ui.locator("#connectAgent").click();

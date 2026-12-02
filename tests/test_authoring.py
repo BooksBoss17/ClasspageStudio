@@ -67,6 +67,7 @@ class AuthoringTests(unittest.TestCase):
             with self.subTest(scope=scope), self.assertRaisesRegex(ValueError, "当前页"):
                 self.run_model(self.feedback(scope), [{"path":["slides","second","title"],"value":"越界"}])
             self.assertNotIn("deck", self.model_context)
+            self.assertNotIn("page", self.model_context)
             self.assertEqual(self.model_context["canvas"], {"width":800, "height":800})
             self.assertEqual(self.model_context["context"]["region"], [15,20,180,96])
         with self.assertRaises(ValueError):
