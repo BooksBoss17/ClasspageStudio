@@ -1,5 +1,7 @@
 # 可页 · Keye
 
+项目作者（GitHub 账号）：[BooksBoss17](https://github.com/BooksBoss17)
+
 独立项目的自有源码按 AGPL-3.0-only 发布，见 [LICENSE](LICENSE)。
 Windows x64 安装包和 SHA-256 校验文件见 [GitHub Releases](https://github.com/BooksBoss17/Keye/releases)。
 第三方组件及素材许可见 [第三方说明](THIRD_PARTY_NOTICES.md)。
