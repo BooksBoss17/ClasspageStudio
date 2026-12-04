@@ -60,11 +60,12 @@ function transport(){
   assert.equal(await other.getByText(received.message,{exact:true}).count(),0);
   const box=await ui.locator("#canvas").boundingBox();
   const px=box.width/960,py=box.height/540;
-  async function draw(button) {
+  async function draw(button, expectMarquee=true) {
     await ui.mouse.move(box.x+70*px,box.y+50*py);
     await ui.mouse.down({button});
     await ui.mouse.move(box.x+370*px,box.y+180*py,{steps:8});
-    await ui.locator("#canvas .marquee").waitFor();
+    if (expectMarquee) await ui.locator("#canvas .marquee").waitFor();
+    else assert.equal(await ui.locator("#canvas .marquee").count(),0);
     await ui.mouse.up({button});
   }
   for (const [control,mouse] of [["selectTool","left"],["regionTool","right"]]) {
@@ -81,6 +82,23 @@ function transport(){
     await a.tool("session_reply",{credential:ca.credential,feedback_id:msg.feedbackId,reply:"已核对元素"});
   }
   await ui.locator("#areaTool").click();
+  assert.equal(await ui.locator("#regionTool").getAttribute("aria-pressed"),"true");
+  await draw("left",false);
+  assert.equal(await ui.locator("#canvas .marquee").count(),0);
+  await draw("right");
+  const rightArea=await ui.evaluate(()=>region.slice());
+  assert.equal(await ui.locator("#canvas .layer.selected").count(),0);
+  await ui.locator("#selectTool").click();
+  assert.equal(await ui.locator("#areaTool").getAttribute("aria-pressed"),"true");
+  assert.deepEqual(await ui.evaluate(()=>region),rightArea);
+  await ui.locator("#areaTool").click();
+  assert.equal(await ui.locator("#selectTool").getAttribute("aria-pressed"),"true");
+  assert.equal(await ui.locator("#canvas .marquee").count(),0);
+  await ui.locator("#areaTool").click();
+  assert.equal(await ui.locator("#selectTool").getAttribute("aria-pressed"),"true");
+  await ui.evaluate(()=>document.addEventListener("contextmenu",e=>e.preventDefault(),{once:true}));
+  await draw("right",false);
+  assert.equal(await ui.locator("#canvas .marquee").count(),0);
   await draw("left");
   assert.equal(await ui.locator("#canvas .marquee").count(),1);
   assert.equal(await ui.locator("#canvas .layer.selected").count(),0);

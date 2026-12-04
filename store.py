@@ -61,6 +61,10 @@ class Store:
             CREATE TABLE IF NOT EXISTS source_locations(deck TEXT PRIMARY KEY REFERENCES decks(id), path TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS working_files(deck TEXT PRIMARY KEY,path TEXT NOT NULL UNIQUE COLLATE NOCASE,
                 digest TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS working_file_sync(deck TEXT PRIMARY KEY, revision INTEGER NOT NULL);
+            CREATE TRIGGER IF NOT EXISTS working_file_sync_deleted AFTER DELETE ON decks BEGIN
+                DELETE FROM working_file_sync WHERE deck=OLD.id;
+            END;
             CREATE TRIGGER IF NOT EXISTS working_file_deleted AFTER DELETE ON decks BEGIN
                 DELETE FROM working_files WHERE deck=OLD.id;
             END;
@@ -226,8 +230,9 @@ class Store:
 
     def remember_source(self, key, path):
         with self.db() as db:
-            db.execute("INSERT OR REPLACE INTO source_locations SELECT id,? FROM decks WHERE id=?",
-                       (str(path), key))
+            db.execute("""INSERT OR REPLACE INTO source_locations SELECT id,? FROM decks WHERE id=?
+                          AND NOT EXISTS(SELECT 1 FROM working_files WHERE deck=? AND path!=? COLLATE NOCASE)""",
+                       (str(path), key, key, str(path)))
 
     def home_sort(self, value=None):
         modes = ("opened", "name", "modified", "created")

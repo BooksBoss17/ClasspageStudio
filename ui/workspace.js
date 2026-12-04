@@ -97,7 +97,7 @@ function workspaceURL(id) {
   return url;
 }
 
-function originalFilePaths(files) {
+function originalFilePaths(files, withGrant = false) {
   return new Promise((resolve,reject) => {
     const desktop = window.chrome.webview;
     const id = crypto.randomUUID().replaceAll("-", "");
@@ -107,7 +107,7 @@ function originalFilePaths(files) {
       if (error) reject(Error(error)); else resolve(paths);
     }
     function receive({data}) {
-      if (data?.type === "file-paths" && data.id === id) finish(data.error, data.paths);
+      if (data?.type === "file-paths" && data.id === id) finish(data.error, withGrant ? data : data.paths);
     }
     const timer = setTimeout(() => finish("无法获取原文件路径，可粘贴文件的完整路径"), 10000);
     desktop.addEventListener("message", receive);
@@ -121,8 +121,9 @@ async function openWorkspaceFile(file) {
   const headers = { "X-Studio-Open": "1" };
   if (window.chrome?.webview?.postMessageWithAdditionalObjects && new URLSearchParams(location.search).has("desktop")) {
     // Older desktop hosts can still import when the path bridge is unavailable.
-    const [path] = await originalFilePaths([file]).catch(() => []);
-    if (path) headers["X-Studio-Source"] = encodeURIComponent(path);
+    const result = await originalFilePaths([file], true).catch(() => null);
+    if (result?.paths?.[0]) headers["X-Studio-Source"] = encodeURIComponent(result.paths[0]);
+    if (result?.grant) headers["X-Keye-Open"] = result.grant;
   }
   if (/\.(html|htmlppt)$/i.test(file.name))
     return api(

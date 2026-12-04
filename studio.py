@@ -127,12 +127,23 @@ def _read_path(store, path, *, reopen):
         return import_ppt(store, path, reopen=reopen)
     check(path.suffix.lower() in {".html", ".htmlppt"}, "支持 PPT、PPTX、可页 HTMLPPT 或 HTML")
     images = path.parent / "images"
+    raw = path.read_bytes()
+    working_file = None
+    if reopen:
+        working_file = (path,hashlib.sha256(raw).hexdigest())
+        with store.db() as db:
+            known = db.execute("""SELECT w.deck FROM working_files w JOIN working_file_sync s ON s.deck=w.deck
+                                  WHERE w.path=? COLLATE NOCASE AND w.digest=?""",
+                               (str(path),working_file[1])).fetchone()
+        if known:
+            return known[0]
     return read_html(
         store,
-        path.read_text("utf-8-sig"),
+        raw.decode("utf-8-sig").replace("\r\n","\n").replace("\r","\n"),
         path.name,
         images if images.is_dir() else None,
         reopen=reopen,
+        working_file=working_file,
     )
 
 
@@ -433,6 +444,17 @@ class HTTP(BaseHTTPRequestHandler):
                 self.send(200, store.workspace_options(args))
                 return
             if path == "/api/import-html":
+                signed = self.headers.get("X-Keye-Open")
+                if signed:
+                    source = unquote(self.headers.get("X-Studio-Source",""))
+                    secret = self.server.save_secret
+                    check(secret and hmac.compare_digest(signed,hmac.new(secret.encode(),
+                          ("open-file\0"+source).encode(),hashlib.sha256).hexdigest()),"文件未获得桌面打开授权")
+                    file = Path(source)
+                    check(file.is_absolute() and file.name == args["name"] and file.suffix.lower() in {".html",".htmlppt"},
+                          "请选择本机 HTML 或 HTMLPPT 文件")
+                    self.send(201,{"id":import_path(store,file,reopen=True)})
+                    return
                 key = read_html(
                     store,
                     args["html"],
@@ -540,7 +562,13 @@ class HTTP(BaseHTTPRequestHandler):
                 self.send(200, {"opened":opened,"path":args["path"]})
                 return
             if path.startswith("/api/open/"):
-                self.send(200, store.state(path.split("/")[-1], opened=True))
+                key = path.split("/")[-1]
+                from save_as import refresh_working_file
+                warning = refresh_working_file(store,key)
+                state = store.state(key, opened=True)
+                if warning:
+                    state["fileWarning"] = warning
+                self.send(200,state)
                 return
             if path.startswith("/api/presentation-ink/"):
                 self.send(200, save_presentation_ink(self.server, path.split("/")[-1], args))

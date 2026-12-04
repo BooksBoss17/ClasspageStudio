@@ -75,10 +75,14 @@ def source_fingerprint(name, digests):
     return hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
 
 
-def read_html(store, html, name, images=None, *, reopen=False):
+def read_html(store, html, name, images=None, *, reopen=False, working_file=None):
     p = PackageReader()
     p.feed(html)
     p.close()
+    if working_file and not p.has_package:
+        with store.db() as db:
+            check(not db.execute("SELECT 1 FROM working_files WHERE path=? COLLATE NOCASE",
+                                 (str(working_file[0]),)).fetchone(), "原文件已被替换为其他格式")
     legacy = bool(p.articles and all(a.get("has_h2") and a.get("has_pre") for a in p.articles))
     if isinstance(images, Path):
         legacy = legacy and (p.numbered_image or p.templates == len(p.articles))
@@ -95,9 +99,10 @@ def read_html(store, html, name, images=None, *, reopen=False):
             for n in range(1, len(p.articles) + 1):
                 digests.append(hashlib.sha256(images[f"{n:03}.png"]).hexdigest())
         fingerprint = source_fingerprint(name, digests)
-        existing = store.source_deck(fingerprint)
-        if existing:
-            return existing
+        if not (working_file and p.has_package):
+            existing = store.source_deck(fingerprint)
+            if existing:
+                return existing
     if p.has_package:
         pack = json.loads("".join(p.text))
         d = pack["deck"]
@@ -108,6 +113,9 @@ def read_html(store, html, name, images=None, *, reopen=False):
             data = base64.b64decode(b64, validate=True)
             check(hashlib.sha256(data).hexdigest() == key, "素材校验失败")
             store.asset(head[5:-7], data)
+        if working_file:
+            from save_as import open_working_file
+            return open_working_file(store, d, *working_file, fingerprint)
         return store.create(d, fingerprint)
     if not legacy:
         check(Path(name).suffix.lower() == ".html" and p.has_markup, "请选择 HTML 网页或有效的可页幻灯片")

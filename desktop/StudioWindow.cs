@@ -309,8 +309,14 @@ internal sealed class StudioWindow : Form
                 } catch (Exception) {
                     error = "无法读取本机文件路径";
                 }
+                string grant = null;
+                if (error == null && paths.Length == 1 && Regex.IsMatch(paths[0], @"\.html(ppt)?$", RegexOptions.IgnoreCase)) {
+                    var utf8 = System.Text.Encoding.UTF8;
+                    using (var hmac = new System.Security.Cryptography.HMACSHA256(utf8.GetBytes(backend.SaveSecret)))
+                        grant = BitConverter.ToString(hmac.ComputeHash(utf8.GetBytes("open-file\0" + paths[0]))).Replace("-", "").ToLowerInvariant();
+                }
                 web.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {
-                    type="file-paths", id=pathsRequest.Groups[1].Value, paths, error
+                    type="file-paths", id=pathsRequest.Groups[1].Value, paths, error, grant
                 }));
                 return;
             }

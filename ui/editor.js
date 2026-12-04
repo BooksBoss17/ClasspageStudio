@@ -15,8 +15,8 @@ let docId = "",
   inspector = "design",
   dockView = "chat",
   dockOpen = true,
-  tool = "select",
-  lastSelectionTool = "select",
+  selectionButton = "left",
+  areaMode = false,
   reference = false;
 const messageDraft = new Map();
 const attachingFiles = new Set();
@@ -161,6 +161,7 @@ async function refresh(force = false, opening = false) {
   if (!S.deck.slides[pageId]) pageId = S.deck.order[0];
   selected = selected.filter((id) => obj(id));
   render(!force);
+  if (opening && cur.fileWarning) toast(cur.fileWarning);
   if (!force && previous?.deck.slides[pageId]) {
     const before = previous.deck.slides[pageId],
       after = slide();
@@ -645,24 +646,29 @@ function choose(ids) {
   } else panel();
   renderDock(true);
 }
-function setTool(t) {
-  if (drag) stopPointer();
-  if (t !== "area") lastSelectionTool = t;
-  if (t === "area") $("authoringScope").value = "page";
-  tool = t;
-  $("selectTool").setAttribute("aria-pressed", String(t === "select"));
-  $("regionTool").setAttribute("aria-pressed", String(t === "region"));
-  $("selectTool").classList.toggle("chosen", t === "select");
-  $("regionTool").classList.toggle("chosen", t === "region");
-  $("areaTool").setAttribute("aria-pressed", String(t === "area"));
-  $("areaTool").classList.toggle("chosen", t === "area");
-  if (S && (t === "area" || region)) choose([]);
+function setSelectionButton(button) {
+  if (drag) { stopPointer(); paint(); }
+  selectionButton = button;
+  const left = button === "left";
+  $("selectTool").setAttribute("aria-pressed", String(left));
+  $("regionTool").setAttribute("aria-pressed", String(!left));
+  $("selectTool").classList.toggle("chosen", left);
+  $("regionTool").classList.toggle("chosen", !left);
+  $("areaTool").title = "按住" + (left ? "左键" : "右键") + "划出区域，供 Agent 定位修改";
 }
-$("selectTool").onclick = () => setTool("select");
-$("regionTool").onclick = () => setTool("region");
-$("areaTool").onclick = () => setTool(tool === "area" ? lastSelectionTool : "area");
+function setAreaMode(on) {
+  if (drag) { stopPointer(); paint(); }
+  areaMode = on;
+  if (on) $("authoringScope").value = "page";
+  $("areaTool").setAttribute("aria-pressed", String(on));
+  $("areaTool").classList.toggle("chosen", on);
+  if (S) choose([]);
+}
+$("selectTool").onclick = () => setSelectionButton("left");
+$("regionTool").onclick = () => setSelectionButton("right");
+$("areaTool").onclick = () => setAreaMode(!areaMode);
 $("holder").oncontextmenu = event => {
-  if (tool === "region" && !event.target.closest("input,textarea")) event.preventDefault();
+  if (selectionButton === "right" && !event.target.closest("input,textarea")) event.preventDefault();
 };
 $("compare").onclick = () => {
   reference = !reference;
@@ -673,8 +679,10 @@ function coord(ev) {
   return [(ev.clientX - r.left) / scale, (ev.clientY - r.top) / scale];
 }
 $("holder").onpointerdown = (e) => {
-  const right = tool === "region" && e.button === 2;
+  const right = selectionButton === "right" && e.button === 2;
+  const left = e.button === 0 && (selectionButton === "left" || e.pointerType === "touch");
   if (!S || (!right && e.button !== 0) || drag || e.target.closest("input,textarea")) return;
+  if (areaMode && !left && !right) return;
   if (document.activeElement?.matches(".formula-entry")) document.activeElement.blur();
   const at = coord(e);
   let box = e.target.closest("[data-object]");
@@ -693,9 +701,9 @@ $("holder").onpointerdown = (e) => {
     });
   }
   const id = box?.dataset.object;
-  if (tool === "area" || right || ((!id || reference) && (tool === "select" || e.pointerType === "touch"))) {
+  if (areaMode || right || (left && (!id || reference))) {
     region = null;
-    if (tool === "area") selected = [];
+    if (areaMode) selected = [];
     drag = { kind: "region", at, bounds: [at[0], at[1], 0, 0], base: S.revision };
     paint();
   } else if (reference) return;
@@ -867,7 +875,7 @@ $("canvas").onpointerup = (e) => {
   if (d.kind === "region") {
     const [x, y, width, height] = d.bounds;
     if (Math.max(width, height) * d.scale < 4) { choose([]); return; }
-    if (tool === "area") {
+    if (areaMode) {
       if (!width || !height) { choose([]); return; }
       region = d.bounds;
       render();
@@ -934,7 +942,7 @@ function startFormulaEntry(id) {
   input.focus();
 }
 $("canvas").ondblclick = event => {
-  if (tool === "area") return;
+  if (areaMode) return;
   if (event.target.closest("input,textarea")) return;
   const id = document.elementFromPoint(event.clientX,event.clientY)?.closest("#canvas [data-object]")?.dataset.object;
   if (id && obj(id)?.type === "formula") startFormulaEntry(id);
@@ -1489,7 +1497,7 @@ function showDock(view, focus = false) {
   if (focus) $("message").focus();
 }
 $("authoringScope").onchange = () => {
-  if (tool === "area" && $("authoringScope").value !== "page") setTool(lastSelectionTool);
+  if (areaMode && $("authoringScope").value !== "page") setAreaMode(false);
   showDock("chat", true);
 };
 $("message").oninput = (e) => {
@@ -1504,7 +1512,7 @@ async function sendFeedback() {
   $("sendFeedback").disabled = true;
   try {
     const scope = $("authoringScope").value;
-    if (tool === "area" && !region) return toast("请先在画布上划出区域");
+    if (areaMode && !region) return toast("请先在画布上划出区域");
     const context = { slide: pageId, selection: scope === "deck" ? [] : [...selected],
       region: scope === "deck" ? null : region, step };
     if (scope !== "page") context.scope = scope;
