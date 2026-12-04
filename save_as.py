@@ -45,6 +45,25 @@ def bind_working_file(db, key, path, digest, revision, fingerprint):
         (fingerprint,key),(source_fingerprint(path.name,[digest,str(path).casefold()]),key)])
 
 
+def legacy_source_for_path(db, path, fingerprint):
+    rows = db.execute("""SELECT s.deck,s.path FROM source_locations s
+        LEFT JOIN opened_decks h ON h.deck=s.deck
+        WHERE NOT EXISTS(SELECT 1 FROM working_files w WHERE w.deck=s.deck)
+        ORDER BY s.path=? COLLATE NOCASE DESC,
+                 EXISTS(SELECT 1 FROM opened_sources f WHERE f.deck=s.deck AND f.fingerprint=?) DESC,
+                 h.seq DESC,s.rowid DESC""",(str(path),fingerprint))
+    for row in rows:
+        recorded = Path(row["path"])
+        if recorded == path:
+            return row["deck"]
+        try:
+            if recorded.resolve(strict=True) == path:
+                return row["deck"]
+        except (OSError, RuntimeError):
+            continue
+    return None
+
+
 def open_working_file(store, deck, path, digest, fingerprint):
     normalize(deck)
     with store.db() as db:
@@ -57,12 +76,7 @@ def open_working_file(store, deck, path, digest, fingerprint):
             key = owner["deck"]
         else:
             # Adopt a pre-upgrade import of this path, preferring the matching edition.
-            legacy = db.execute("""SELECT s.deck FROM source_locations s
-                LEFT JOIN opened_decks h ON h.deck=s.deck
-                WHERE s.path=? COLLATE NOCASE AND NOT EXISTS(SELECT 1 FROM working_files w WHERE w.deck=s.deck)
-                ORDER BY EXISTS(SELECT 1 FROM opened_sources f WHERE f.deck=s.deck AND f.fingerprint=?) DESC,
-                         h.seq DESC,s.rowid DESC LIMIT 1""",(str(path),fingerprint)).fetchone()
-            key = legacy[0] if legacy else None
+            key = legacy_source_for_path(db,path,fingerprint)
         store.verify_assets(db,deck)
         if key is None:
             key = store.insert_deck(db,deck,"导入")

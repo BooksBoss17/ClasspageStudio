@@ -85,6 +85,21 @@ class WorkingFileTests(unittest.TestCase):
         self.assertEqual(import_path(self.store,second,reopen=True),different)
         self.assertNotEqual(import_path(self.store,self.path),key)
 
+    def test_legacy_path_alias_matches_without_rebinding_to_another_file(self):
+        folder = self.root / "另一个目录"
+        folder.mkdir()
+        alias = folder / ".." / self.path.name
+        original = read_html(self.store,self.path.read_text("utf8"),self.path.name,reopen=True)
+        self.store.remember_source(original,alias)
+        self.write_source("来自原文件的新版本")
+        self.assertEqual(self.open(),original)
+        self.store.remember_source(original,alias)
+        other = folder / self.path.name
+        other.write_bytes(self.path.read_bytes())
+        self.store.remember_source(original,other)
+        self.assertEqual(self.store.file_location(original)["path"],str(alias))
+        self.assertNotEqual(import_path(self.store,other,reopen=True),original)
+
     def test_recent_card_follows_disk_and_plain_webpage_is_preserved(self):
         key = self.open()
         self.write_source("新版本")

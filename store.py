@@ -229,10 +229,11 @@ class Store:
             """)]
 
     def remember_source(self, key, path):
+        canonical = str(Path(path).resolve())
         with self.db() as db:
             db.execute("""INSERT OR REPLACE INTO source_locations SELECT id,? FROM decks WHERE id=?
                           AND NOT EXISTS(SELECT 1 FROM working_files WHERE deck=? AND path!=? COLLATE NOCASE)""",
-                       (str(path), key, key, str(path)))
+                       (str(path), key, key, canonical))
 
     def home_sort(self, value=None):
         modes = ("opened", "name", "modified", "created")
