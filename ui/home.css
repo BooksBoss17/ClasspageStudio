@@ -137,7 +137,39 @@ nav button[aria-current="page"] {
 main {
   padding: clamp(32px, 5.8vh, 64px) clamp(22px, 4.4vw, 86px);
   min-width: 0;
+  display: flex;
+  flex-direction: column;
 }
+.home-footer {
+  margin-top: auto;
+  padding-top: 24px;
+}
+.home-footer button {
+  background: transparent;
+  border: 0;
+  padding: 5px 0;
+  color: #486657;
+}
+.home-footer button:hover { text-decoration: underline; text-underline-offset: 3px; }
+#statement {
+  width: min(540px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+}
+#statement h2 { margin-bottom: 20px; }
+#statement section + section { margin-top: 18px; border-top: 1px solid #dce5de; padding-top: 16px; }
+#statement h3 { margin: 0 0 6px; font-size: 16px; color: #205c47; }
+#statement p { line-height: 1.75; }
+#statement p + p { margin-top: 8px; }
+#statement code { font-size: .95em; }
+#statement label { margin: 20px 0 6px; font-weight: 600; }
+.source-address { display: flex; gap: 8px; }
+.source-address input { min-width: 0; color: #283f34; }
+.source-address button {
+  flex: none; border: 1px solid #bacdbd; border-radius: 6px;
+  padding: 6px 10px; background: white; color: #205c47;
+}
+#copyStatus { margin-right: auto; color: #476957; font-size: 13px; }
 main header,
 .toolbar,
 .view,
@@ -450,10 +482,12 @@ dialog input {
 }
 @media (max-width: 540px) {
   body {
-    display: block;
+    display: flex;
+    flex-direction: column;
   }
   .sidebar {
     height: auto;
+    align-self: stretch;
     position: static;
     display: grid;
     grid-template-columns: 1fr auto;
@@ -487,6 +521,7 @@ dialog input {
     display: none;
   }
   main {
+    flex: 1;
     padding: 24px 14px;
   }
   #items {

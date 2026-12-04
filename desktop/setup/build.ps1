@@ -23,7 +23,7 @@ foreach ($item in @(
     }
 }
 $support = [IO.Directory]::CreateDirectory((Join-Path $payload 'setup')).FullName
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'agents.py'),(Join-Path $PSScriptRoot 'service.py') -Destination $support
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'agents.py'),(Join-Path $PSScriptRoot 'service.py'),(Join-Path $PSScriptRoot 'uninstall_cache.py') -Destination $support
 # PyYAML's pure-Python parser reads DSH YAML nodes without executing custom tags.
 @'
 from pathlib import Path

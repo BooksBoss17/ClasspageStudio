@@ -139,7 +139,32 @@
         <p></p>
         <button id="browseAll">浏览全部幻灯片</button>
       </div>
+      <footer class="home-footer">
+        <button type="button" id="openStatement" aria-haspopup="dialog" aria-controls="statement">软件声明</button>
+      </footer>
     </main>
+    <dialog id="statement" aria-labelledby="statementTitle">
+      <h2 id="statementTitle" tabindex="-1" autofocus>软件声明</h2>
+      <section>
+        <h3>可页的开源立场</h3>
+        <p>我们公开可页的源代码和课件格式，希望老师可以长期保存、分享和修改自己的课件，也欢迎开发者为这些课件编写新的工具。</p>
+        <p>可页由 BooksBoss17 开发，自有源码采用 GNU Affero 通用公共许可证第 3 版（AGPL-3.0-only）。你可以依照这份许可证使用、研究、修改和再分发源码。第三方组件和素材沿用各自的许可。</p>
+      </section>
+      <section>
+        <h3>关于 HTMLPPT 格式</h3>
+        <p><code>.htmlppt</code> 是可页的可编辑课件格式。每份课件都是一个 UTF-8 编码的 HTML 文件，页序、文字、对象和动画以 JSON 记录，素材和播放器也保存在同一文件里。</p>
+        <p>用可页打开 <code>.htmlppt</code> 可以继续编辑。要分享给没有安装可页的人，可以导出为 <code>.html</code>，对方用浏览器就能离线放映。源码仓库中的 <code>FORMAT.md</code> 记录了文件结构，供其他工具读取或生成课件。</p>
+      </section>
+      <label for="sourceAddress">源码仓库</label>
+      <div class="source-address">
+        <input id="sourceAddress" readonly value="https://github.com/BooksBoss17/Keye" spellcheck="false" dir="ltr" />
+        <button id="copySource" type="button">复制地址</button>
+      </div>
+      <form method="dialog" class="dialog-actions">
+        <span id="copyStatus" role="status"></span>
+        <button class="confirm">返回主页</button>
+      </form>
+    </dialog>
     <div id="deckMenu" role="menu" aria-label="幻灯片操作" hidden>
       <button role="menuitem" data-action="open">打开</button>
       <button role="menuitem" data-action="copy">复制副本</button>

@@ -3,10 +3,11 @@
 AppId=ClasspageStudio.Desktop
 ChangesAssociations=yes
 AppName={#Product}
-AppVersion=1.6.2
 AppPublisher=项目作者（GitHub 账号）：BooksBoss17
 AppPublisherURL=https://github.com/BooksBoss17/Keye
 AppSupportURL=https://github.com/BooksBoss17/Keye/issues
+AppVersion=1.6.4
+AppMutex=Keye.Desktop.Editor
 DefaultDirName={userdesktop}\可页
 DefaultGroupName={#Product}
 UsePreviousGroup=no
@@ -20,6 +21,7 @@ OutputDir={#BuildRoot}
 OutputBaseFilename=Keye-Setup-x64
 SetupIconFile=..\studio.ico
 UninstallDisplayIcon={app}\Keye.exe
+UninstallDisplayName={#Product}
 Compression=lzma2
 SolidCompression=yes
 CloseApplications=no
@@ -58,6 +60,7 @@ Type: files; Name: "{userdesktop}\课页 Studio.lnk"
 
 [Icons]
 Name: "{group}\可页"; Filename: "{app}\Keye.exe"
+Name: "{group}\卸载可页"; Filename: "{uninstallexe}"
 Name: "{userdesktop}\可页"; Filename: "{app}\Keye.exe"; Tasks: desktopicon
 
 [Run]
@@ -166,11 +169,25 @@ begin
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
-var Owner: String;
+var Owner, Python, Script: String; RC: Integer; CleanupFailed: Boolean;
 begin
-  if CurUninstallStep = usUninstall then
-    if RegQueryStringValue(HKCU, 'Software\Classes\.htmlppt', '', Owner) and (Owner = 'ClasspageStudio.Slide') then
-      RegDeleteValue(HKCU, 'Software\Classes\.htmlppt', '');
+  if CurUninstallStep <> usUninstall then exit;
+  Python := ExpandConstant('{app}\runtime\python.exe');
+  Script := '-I -B -X utf8 "' + ExpandConstant('{app}\setup\uninstall_cache.py') + '" ';
+  CleanupFailed := (not Exec(Python, Script + 'clean-runtime', '', SW_HIDE, ewWaitUntilTerminated, RC)) or (RC <> 0);
+  if not UninstallSilent then
+    if Exec(Python, Script + 'has-page-data', '', SW_HIDE, ewWaitUntilTerminated, RC) and (RC = 0) then
+      if MsgBox('还要清除课件内嵌网页在本机保存的数据吗？这会清除网页中的实验记录和草稿。' + #13#10 +
+          '选择“否”保留这些数据。两种选择都会保留 HTML、HTMLPPT 文件和课件库中的文稿。',
+          mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+        if (not Exec(Python, Script + 'clear-page-data', '', SW_HIDE, ewWaitUntilTerminated, RC)) or (RC <> 0) then
+          CleanupFailed := True;
+  if CleanupFailed then begin
+    Log('Some Keye runtime or selected page data could not be cleaned.');
+    SuppressibleMsgBox('部分缓存暂时无法清除。卸载将继续，用户文稿会保留。', mbInformation, MB_OK, IDOK);
+  end;
+  if RegQueryStringValue(HKCU, 'Software\Classes\.htmlppt', '', Owner) and (Owner = 'ClasspageStudio.Slide') then
+    RegDeleteValue(HKCU, 'Software\Classes\.htmlppt', '');
 end;
 
 function GetCustomSetupExitCode: Integer;

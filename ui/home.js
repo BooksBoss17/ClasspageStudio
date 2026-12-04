@@ -405,6 +405,21 @@ get("newDeck").onclick = () => {
   get("newName").focus();
 };
 get("cancelNew").onclick = () => get("create").close();
+get("openStatement").onclick = () => {
+  get("copyStatus").textContent = "";
+  get("statement").showModal();
+};
+get("copySource").onclick = async () => {
+  const address = get("sourceAddress");
+  try {
+    await navigator.clipboard.writeText(address.value);
+    get("copyStatus").textContent = "已复制源码仓库地址";
+  } catch {
+    address.focus();
+    address.select();
+    get("copyStatus").textContent = "地址已选中，可用系统复制命令复制";
+  }
+};
 get("createForm").onsubmit = (e) => {
   e.preventDefault();
   const title = get("newName").value.trim();
@@ -463,7 +478,7 @@ get("query").oninput = render;
 get("gridView").onclick = () => changeView(false);
 get("listView").onclick = () => changeView(true);
 document.addEventListener("keydown", (e) => {
-  if (busy || e.isComposing || get("create").open || !(e.ctrlKey || e.metaKey))
+  if (busy || e.isComposing || document.querySelector("dialog[open]") || !(e.ctrlKey || e.metaKey))
     return;
   if (e.key.toLowerCase() === "o") {
     e.preventDefault();
